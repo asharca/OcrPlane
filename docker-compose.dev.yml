@@ -1,5 +1,5 @@
 services:
-  # ocr-center:
+  # ocrplane:
   #   build: .
   #   ports:
   #     - "3002:3001"

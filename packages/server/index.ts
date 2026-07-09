@@ -32,7 +32,7 @@ app.use("/*", serveStatic({ root: webDistPath }));
 app.get("/*", serveStatic({ root: webDistPath, rewriteRequestPath: () => "/index.html" }));
 
 if (import.meta.main) {
-  console.log(`OCR Server running at http://0.0.0.0:${PORT}`);
+  console.log(`OcrPlane running at http://0.0.0.0:${PORT}`);
   console.log(`MineRU endpoint: ${process.env.MINERU_URL || "http://10.0.10.2:8001"}`);
 
   Bun.serve({

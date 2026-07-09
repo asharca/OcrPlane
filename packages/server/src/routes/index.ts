@@ -15,7 +15,7 @@ app.route("/", settingsApp);
 app.doc("/api/openapi", {
   openapi: "3.0.0",
   info: {
-    title: "MineRU OCR Wrapper API",
+    title: "OcrPlane API",
     version: "1.0.0",
     description:
       "OCR document parsing service powered by MineRU. Supports PDF, PNG, JPG, TIFF, BMP, GIF, DOCX, XLSX, XLS, PPTX, CSV.\n\n" +

@@ -1,6 +1,6 @@
 # Docker 部署指南
 
-本文档介绍如何使用 Docker 和 Docker Compose 部署 MineRU Wrapper 服务。
+本文档介绍如何使用 Docker 和 Docker Compose 部署 OcrPlane 服务。
 
 ## 前置条件
 
@@ -26,7 +26,7 @@
 
 ```bash
 git clone <repo-url>
-cd mineru-wrapper
+cd OcrPlane
 ```
 
 ### 2. 修改配置
@@ -49,7 +49,7 @@ docker compose up -d
 ### 4. 查看日志
 
 ```bash
-docker compose logs -f ocr-center
+docker compose logs -f ocrplane
 ```
 
 ---
@@ -69,7 +69,7 @@ docker compose logs -f ocr-center
 
 ```yaml
 services:
-  ocr-center:
+  ocrplane:
     build: .
     ports:
       - "3001:3001"          # 宿主机端口:容器端口
@@ -114,11 +114,11 @@ volumes:
 
 ```bash
 # 备份数据库
-docker compose exec ocr-center cat /app/data/ocr.db > backup.db
+docker compose exec ocrplane cat /app/data/ocr.db > backup.db
 
 # 或直接备份 Volume（推荐）
 docker run --rm \
-  -v mineru-wrapper_ocr-data:/data \
+  -v ocrplane_ocr-data:/data \
   -v $(pwd):/backup \
   busybox tar czf /backup/ocr-data-backup.tar.gz /data
 ```
@@ -127,7 +127,7 @@ docker run --rm \
 
 ## 反向代理配置
 
-生产环境建议在 MineRU Wrapper 前面放置 Nginx 或 Caddy 作为反向代理，以启用 HTTPS 和域名访问。
+生产环境建议在 OcrPlane 前面放置 Nginx 或 Caddy 作为反向代理，以启用 HTTPS 和域名访问。
 
 ### Nginx 示例
 
@@ -211,24 +211,24 @@ ports:
 
 ```bash
 # 构建并标记
-docker build -t mineru-wrapper:latest .
+docker build -t ocrplane:latest .
 
 # 指定平台（如在 M1/M2 Mac 上构建 linux/amd64 镜像）
-docker buildx build --platform linux/amd64 -t mineru-wrapper:latest .
+docker buildx build --platform linux/amd64 -t ocrplane:latest .
 ```
 
 ### 不使用 Compose 直接运行
 
 ```bash
 docker run -d \
-  --name ocr-center \
+  --name ocrplane \
   -p 3001:3001 \
   -e MINERU_URL=http://192.168.1.100:8001 \
   -e DB_PATH=/app/data/ocr.db \
   -v ocr-data:/app/data \
   -v ocr-uploads:/app/uploads \
   --restart unless-stopped \
-  mineru-wrapper:latest
+  ocrplane:latest
 ```
 
 ---
@@ -246,16 +246,16 @@ docker compose down
 docker compose down -v
 
 # 查看实时日志
-docker compose logs -f ocr-center
+docker compose logs -f ocrplane
 
 # 查看最近 100 行日志
-docker compose logs --tail=100 ocr-center
+docker compose logs --tail=100 ocrplane
 
 # 重启服务
-docker compose restart ocr-center
+docker compose restart ocrplane
 
 # 进入容器内部排查
-docker compose exec ocr-center sh
+docker compose exec ocrplane sh
 
 # 重新构建镜像（代码更新后）
 docker compose build --no-cache
@@ -277,7 +277,7 @@ docker compose stats
    ```
 2. 检查日志是否有错误：
    ```bash
-   docker compose logs ocr-center
+   docker compose logs ocrplane
    ```
 3. 确认端口未被占用：
    ```bash
@@ -288,7 +288,7 @@ docker compose stats
 
 - 检查 MineRU 服务是否可访问（从容器网络角度）：
   ```bash
-  docker compose exec ocr-center wget -qO- http://<mineru-host>:8001/
+  docker compose exec ocrplane wget -qO- http://<mineru-host>:8001/
   ```
 - 确认 `MINERU_URL` 配置正确，使用容器可路由的地址（通常不是 `localhost`）。
 - 如果 MineRU 和本服务在同一台主机，使用宿主机 IP 或 `host.docker.internal`（Mac/Windows）：
@@ -314,6 +314,6 @@ docker compose stats
 docker system df -v
 
 # 清理已删除任务的残留文件（需进入容器）
-docker compose exec ocr-center sh
+docker compose exec ocrplane sh
 # 在容器内手动清理 /app/uploads 中不再关联到任何任务的文件
 ```

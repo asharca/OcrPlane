@@ -1,5 +1,5 @@
 {
-  "name": "@mineru-wrapper/server",
+  "name": "@ocrplane/server",
   "module": "index.ts",
   "type": "module",
   "private": true,

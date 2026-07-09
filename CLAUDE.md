@@ -1,4 +1,4 @@
-# MineRU Wrapper — Claude Code 指南
+# OcrPlane — Claude Code 指南
 
 ## 技术栈
 

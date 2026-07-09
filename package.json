@@ -1,5 +1,5 @@
 {
-  "name": "mineru-wrapper",
+  "name": "ocrplane",
   "private": true,
   "workspaces": ["packages/*"],
   "scripts": {

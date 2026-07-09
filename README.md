@@ -1,4 +1,4 @@
-# MineRU Wrapper
+# OcrPlane
 
 一个基于 [MineRU](https://github.com/opendatalab/MinerU) 的 OCR 文档解析服务，提供 Web 界面和 REST API，支持 PDF、图片等多种格式的文档识别与结构化提取。
 
@@ -78,7 +78,7 @@ bunx lefthook install
 ```bash
 # 克隆项目
 git clone <repo-url>
-cd mineru-wrapper
+cd OcrPlane
 
 # 安装依赖
 bun install
@@ -208,7 +208,7 @@ GET /files/{filename}
 ## 项目结构
 
 ```
-mineru-wrapper/
+OcrPlane/
 ├── Dockerfile
 ├── docker-compose.yml
 ├── package.json            # Monorepo 根，Bun Workspaces
