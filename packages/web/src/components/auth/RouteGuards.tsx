@@ -4,8 +4,8 @@ import { Navigate, useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { type AuthUser, useAuth } from "@/contexts/AuthContext";
 
-export function homePathFor(user: Pick<AuthUser, "role">): "/admin" | "/keys" {
-  return user.role === "admin" ? "/admin" : "/keys";
+export function homePathFor(user: Pick<AuthUser, "role">): "/admin" | "/upload" {
+  return user.role === "admin" ? "/admin" : "/upload";
 }
 
 function RouteLoading() {
@@ -54,7 +54,7 @@ export function AdminRoute({ children }: { children: ReactNode }) {
   if (isLoading) return <RouteLoading />;
   if (!user) return <Navigate to="/login" state={{ from: location }} replace />;
   if (user.banned) return <AccountBlocked />;
-  if (user.role !== "admin") return <Navigate to="/keys" replace />;
+  if (user.role !== "admin") return <Navigate to={homePathFor(user)} replace />;
   return children;
 }
 

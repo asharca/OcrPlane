@@ -22,8 +22,8 @@ describe("route guards", () => {
 
   it("selects a role-specific home", () => {
     expect(homePathFor({ role: "admin" })).toBe("/admin");
-    expect(homePathFor({ role: "user" })).toBe("/keys");
-    expect(homePathFor({})).toBe("/keys");
+    expect(homePathFor({ role: "user" })).toBe("/upload");
+    expect(homePathFor({})).toBe("/upload");
   });
 
   it("redirects regular users away from admin routes", async () => {
@@ -39,12 +39,12 @@ describe("route guards", () => {
               </AdminRoute>
             }
           />
-          <Route path="/keys" element={<div>Key workspace</div>} />
+          <Route path="/upload" element={<div>Upload workspace</div>} />
         </Routes>
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText("Key workspace")).toBeInTheDocument();
+    expect(await screen.findByText("Upload workspace")).toBeInTheDocument();
     expect(screen.queryByText("Admin controls")).not.toBeInTheDocument();
   });
 
@@ -58,6 +58,18 @@ describe("route guards", () => {
       </MemoryRouter>,
     );
     expect(screen.getByText("Admin controls")).toBeInTheDocument();
+  });
+
+  it("allows regular users through protected routes", () => {
+    auth.user = { id: "user-1", email: "user@example.com", role: "user" };
+    render(
+      <MemoryRouter initialEntries={["/upload"]}>
+        <ProtectedRoute>
+          <div>Upload workspace</div>
+        </ProtectedRoute>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Upload workspace")).toBeInTheDocument();
   });
 
   it("preserves the requested location when authentication is required", async () => {
