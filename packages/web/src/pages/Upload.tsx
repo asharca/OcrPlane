@@ -45,7 +45,7 @@ export default function UploadPage() {
   return (
     <div className="mx-auto w-full max-w-4xl space-y-6">
       <header className="border-b pb-5">
-        <p className="mb-1 text-xs font-semibold uppercase text-muted-foreground">Operations</p>
+        <p className="mb-1 text-xs font-semibold uppercase text-muted-foreground">Recognition</p>
         <div className="flex items-center gap-3">
           <div className="flex size-9 items-center justify-center bg-foreground text-background">
             <FileUp className="size-4" />

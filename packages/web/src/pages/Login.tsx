@@ -29,7 +29,7 @@ export default function LoginPage() {
   return (
     <AuthLayout
       title="Sign in"
-      description="Use your account to manage API credentials and access permitted operations."
+      description="Upload documents, review your OCR history, and manage API credentials."
       footer={
         <>
           Need an account?{" "}

@@ -16,6 +16,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
 import { batchDeleteTasks, deleteTask, getTasks, type TaskListResponse } from "../api.ts";
 
@@ -74,6 +75,8 @@ function useDebounce<T>(value: T, delay: number): T {
 }
 
 export default function HistoryPage() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
   const [data, setData] = useState<TaskListResponse | null>(null);
   const [page, setPage] = useState(1);
   const [source, setSource] = useState("");
@@ -191,10 +194,14 @@ export default function HistoryPage() {
       {/* Header */}
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="mb-1 text-xs font-semibold uppercase text-muted-foreground">Operations</p>
+          <p className="mb-1 text-xs font-semibold uppercase text-muted-foreground">
+            {isAdmin ? "Operations" : "Recognition"}
+          </p>
           <h1 className="text-2xl font-semibold">Tasks</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
-            Review OCR work across all users and access channels.
+            {isAdmin
+              ? "Review OCR work across all users and access channels."
+              : "Review your web uploads and API recognition history."}
           </p>
         </div>
         <div className="flex flex-wrap gap-1">
@@ -303,7 +310,7 @@ export default function HistoryPage() {
                     />
                   </TableHead>
                   <TableHead>File</TableHead>
-                  <TableHead className="hidden lg:table-cell">User</TableHead>
+                  {isAdmin && <TableHead className="hidden lg:table-cell">User</TableHead>}
                   <TableHead className="hidden md:table-cell">Source</TableHead>
                   <TableHead className="hidden xl:table-cell">Backend</TableHead>
                   <TableHead>Status</TableHead>
@@ -342,9 +349,11 @@ export default function HistoryPage() {
                           </p>
                         )}
                       </TableCell>
-                      <TableCell className="hidden lg:table-cell text-muted-foreground">
-                        {t.owner_email || "—"}
-                      </TableCell>
+                      {isAdmin && (
+                        <TableCell className="hidden lg:table-cell text-muted-foreground">
+                          {t.owner_email || "—"}
+                        </TableCell>
+                      )}
                       <TableCell className="hidden md:table-cell">
                         <Badge
                           variant={t.source === "web" ? "secondary" : "outline"}

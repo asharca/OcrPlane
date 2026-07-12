@@ -45,7 +45,11 @@ interface NavigationItem {
   end?: boolean;
 }
 
-const USER_NAV: NavigationItem[] = [{ to: "/keys", label: "API keys", icon: KeyRound }];
+const USER_NAV: NavigationItem[] = [
+  { to: "/upload", label: "Upload", icon: Upload },
+  { to: "/history", label: "History", icon: History },
+  { to: "/keys", label: "API keys", icon: KeyRound },
+];
 const ADMIN_NAV: NavigationItem[] = [
   { to: "/admin", label: "Operations", icon: LayoutDashboard },
   { to: "/upload", label: "Upload", icon: Upload },
@@ -228,31 +232,31 @@ export default function App() {
           <Route
             path="/upload"
             element={
-              <AdminRoute>
+              <ProtectedRoute>
                 <Page>
                   <UploadPage />
                 </Page>
-              </AdminRoute>
+              </ProtectedRoute>
             }
           />
           <Route
             path="/history"
             element={
-              <AdminRoute>
+              <ProtectedRoute>
                 <Page>
                   <HistoryPage />
                 </Page>
-              </AdminRoute>
+              </ProtectedRoute>
             }
           />
           <Route
             path="/task/:id"
             element={
-              <AdminRoute>
+              <ProtectedRoute>
                 <main className="w-full flex-1">
                   <TaskDetail />
                 </main>
-              </AdminRoute>
+              </ProtectedRoute>
             }
           />
           <Route

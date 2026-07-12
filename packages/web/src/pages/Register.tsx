@@ -27,7 +27,7 @@ export default function RegisterPage() {
   return (
     <AuthLayout
       title="Create account"
-      description="Register an account, then create the API credentials your integrations need."
+      description="Create an account to recognize documents in the web workspace or through the API."
       footer={
         <>
           Already registered?{" "}
