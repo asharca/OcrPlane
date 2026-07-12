@@ -5,6 +5,8 @@ export interface AuthUser {
   email: string;
   name?: string;
   image?: string;
+  role?: "user" | "admin";
+  banned?: boolean;
 }
 
 interface AuthContextType {

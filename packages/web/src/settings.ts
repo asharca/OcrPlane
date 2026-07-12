@@ -32,6 +32,12 @@ export interface OcrSettings {
   mineru_url: string;
 }
 
+export interface AdminSettings extends OcrSettings {
+  max_upload_mb: number;
+  max_keys_per_user: number;
+  registration_enabled: boolean;
+}
+
 export const DEFAULTS: OcrSettings = {
   backend: "hybrid-auto-engine",
   lang: "ch",
@@ -39,4 +45,11 @@ export const DEFAULTS: OcrSettings = {
   formula_enable: true,
   table_enable: true,
   mineru_url: "",
+};
+
+export const ADMIN_DEFAULTS: AdminSettings = {
+  ...DEFAULTS,
+  max_upload_mb: 50,
+  max_keys_per_user: 5,
+  registration_enabled: true,
 };

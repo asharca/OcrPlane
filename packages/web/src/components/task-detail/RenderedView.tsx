@@ -1,9 +1,9 @@
 import Markdown from "react-markdown";
-import rehypeRaw from "rehype-raw";
 import remarkGfm from "remark-gfm";
 import { Textarea } from "@/components/ui/textarea";
+import { sanitizeTableHtml } from "@/lib/sanitize";
 import type { ContentBlock } from "../../api.ts";
-import { highlightMarkdown } from "./utils.tsx";
+import { createSearchHighlightPlugin } from "./utils.tsx";
 
 interface RenderedViewProps {
   blocks: ContentBlock[];
@@ -38,11 +38,11 @@ export function RenderedView({
   }
 
   if (resultMd) {
-    const displayMd = searchQuery ? highlightMarkdown(resultMd, searchQuery) : resultMd;
+    const searchPlugin = searchQuery ? createSearchHighlightPlugin(searchQuery) : null;
     return (
       <article className="rendered-md max-w-none prose-container">
-        <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>
-          {displayMd}
+        <Markdown remarkPlugins={searchPlugin ? [remarkGfm, searchPlugin] : [remarkGfm]}>
+          {resultMd}
         </Markdown>
       </article>
     );
@@ -70,7 +70,7 @@ export function RenderedView({
               key={i}
               className="overflow-x-auto my-4"
               // biome-ignore lint/security/noDangerouslySetInnerHtml: server-provided sanitized table HTML
-              dangerouslySetInnerHTML={{ __html: block.table_body }}
+              dangerouslySetInnerHTML={{ __html: sanitizeTableHtml(block.table_body) }}
             />
           );
         }
@@ -87,7 +87,7 @@ export function RenderedView({
         }
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: block list is stable for a given task
-          <Markdown key={i} remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>
+          <Markdown key={i} remarkPlugins={[remarkGfm]}>
             {block.text || ""}
           </Markdown>
         );

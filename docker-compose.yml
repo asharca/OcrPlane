@@ -1,10 +1,16 @@
 services:
   ocrplane:
     build: .
+    ports:
+      - "3001:3001"
     environment:
       - MINERU_URL=http://10.0.10.2:8001
       - DB_PATH=/app/data/ocr.db
+      - UPLOAD_DIR=/app/uploads
       - PORT=3001
+      - BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in .env}
+      - BETTER_AUTH_URL=${BETTER_AUTH_URL:-http://localhost:3001}
+      - CORS_ORIGIN=${CORS_ORIGIN:-http://localhost:3001}
     volumes:
       - ocr-data:/app/data
       - ocr-uploads:/app/uploads

@@ -16,7 +16,9 @@ function readStoredTheme(): Theme {
   try {
     const v = localStorage.getItem(STORAGE_KEY);
     if (v === "light" || v === "dark" || v === "system") return v;
-  } catch {}
+  } catch {
+    // Storage may be unavailable in privacy-restricted browser contexts.
+  }
   return "system";
 }
 
@@ -60,7 +62,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     setThemeState(next);
     try {
       localStorage.setItem(STORAGE_KEY, next);
-    } catch {}
+    } catch {
+      // Theme still applies for the current session when persistence is unavailable.
+    }
     setResolvedTheme(resolve(next));
   }, []);
 

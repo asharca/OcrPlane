@@ -8,7 +8,7 @@
 
 @theme inline {
   --font-heading: var(--font-sans);
-  --font-sans: 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -47,7 +47,7 @@
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-xl: var(--radius);
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
@@ -69,10 +69,10 @@
   --accent: oklch(0.96 0.01 247);
   --accent-foreground: oklch(0.205 0.01 247);
   --destructive: oklch(0.577 0.245 27.325);
-  --success: oklch(0.627 0.194 149.214);
-  --success-foreground: oklch(1 0 0);
-  --warning: oklch(0.769 0.188 70.08);
-  --warning-foreground: oklch(0.205 0.01 47);
+  --success: oklch(0.46 0.14 149.214);
+  --success-foreground: oklch(0.985 0.002 247);
+  --warning: oklch(0.48 0.14 70.08);
+  --warning-foreground: oklch(0.985 0.002 247);
   --border: oklch(0.922 0.004 247);
   --input: oklch(0.922 0.004 247);
   --ring: oklch(0.546 0.245 262.881);
@@ -81,7 +81,9 @@
   --chart-3: oklch(0.769 0.188 70.08);
   --chart-4: oklch(0.702 0.183 22.216);
   --chart-5: oklch(0.627 0.265 303.9);
-  --radius: 0.625rem;
+  --radius: 0.5rem;
+  --search-highlight: oklch(0.9 0.12 95);
+  --search-highlight-active: oklch(0.55 0.18 45);
   --sidebar: oklch(0.985 0.002 247);
   --sidebar-foreground: oklch(0.145 0.005 247);
   --sidebar-primary: oklch(0.546 0.245 262.881);
@@ -128,6 +130,8 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.623 0.214 259);
+  --search-highlight: oklch(0.55 0.11 95);
+  --search-highlight-active: oklch(0.72 0.17 55);
 }
 
 @layer base {
@@ -136,9 +140,43 @@
   }
   body {
     @apply bg-background text-foreground;
+    min-width: 320px;
   }
   html {
     @apply font-sans;
+  }
+}
+
+mark.search-highlight {
+  border-radius: 2px;
+  background: var(--search-highlight);
+  color: inherit;
+  padding: 0 1px;
+}
+
+mark.search-highlight.search-highlight-active {
+  background: var(--search-highlight-active);
+  color: var(--background);
+}
+
+@media (pointer: coarse) {
+  [data-slot="button"] {
+    min-height: 2.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: User motion preferences must override component utilities. */
+    scroll-behavior: auto !important;
+    /* biome-ignore lint/complexity/noImportantStyles: User motion preferences must override component utilities. */
+    animation-duration: 0.01ms !important;
+    /* biome-ignore lint/complexity/noImportantStyles: User motion preferences must override component utilities. */
+    animation-iteration-count: 1 !important;
+    /* biome-ignore lint/complexity/noImportantStyles: User motion preferences must override component utilities. */
+    transition-duration: 0.01ms !important;
   }
 }
 

@@ -21,7 +21,6 @@ export function HighlightText({ text, query }: { text: string; query: string }) 
             // biome-ignore lint/suspicious/noArrayIndexKey: parts are derived from a stable regex split
             key={i}
             className="search-highlight"
-            style={{ background: "#fde047", borderRadius: "2px", padding: "0 1px" }}
           >
             {part}
           </mark>
@@ -33,13 +32,62 @@ export function HighlightText({ text, query }: { text: string; query: string }) 
   );
 }
 
-export function highlightMarkdown(md: string, query: string): string {
-  if (!query || query.trim().length < 1) return md;
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return md.replace(
-    new RegExp(`(${escaped})`, "gi"),
-    '<mark class="search-highlight" style="background:#fde047;border-radius:2px;padding:0 1px;">$1</mark>',
-  );
+interface MarkdownNode {
+  type: string;
+  value?: string;
+  children?: MarkdownNode[];
+  data?: {
+    hName?: string;
+    hProperties?: Record<string, string>;
+  };
+}
+
+const SEARCH_SKIP_NODES = new Set(["code", "inlineCode", "html"]);
+
+export function createSearchHighlightPlugin(query: string) {
+  const escaped = query.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const expression = escaped ? new RegExp(escaped, "gi") : null;
+
+  return function searchHighlightPlugin() {
+    return (tree: MarkdownNode) => {
+      if (!expression) return;
+
+      const visit = (node: MarkdownNode) => {
+        if (!node.children || SEARCH_SKIP_NODES.has(node.type)) return;
+        node.children = node.children.flatMap((child) => {
+          if (child.type !== "text" || !child.value) {
+            visit(child);
+            return child;
+          }
+
+          const replacements: MarkdownNode[] = [];
+          let cursor = 0;
+          for (const match of child.value.matchAll(expression)) {
+            const index = match.index;
+            if (index > cursor) {
+              replacements.push({ type: "text", value: child.value.slice(cursor, index) });
+            }
+            replacements.push({
+              type: "strong",
+              data: {
+                hName: "mark",
+                hProperties: { className: "search-highlight" },
+              },
+              children: [{ type: "text", value: match[0] }],
+            });
+            cursor = index + match[0].length;
+          }
+          if (cursor === 0) return child;
+          if (cursor < child.value.length) {
+            replacements.push({ type: "text", value: child.value.slice(cursor) });
+          }
+          return replacements;
+        });
+      };
+
+      visit(tree);
+    };
+  };
 }
 
 export const TYPE_COLORS: Record<string, string> = {

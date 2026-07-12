@@ -1,5 +1,6 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
-import { createApiKey, listApiKeys, revokeApiKey } from "../apikey.ts";
+import { ApiKeyLimitError, createApiKey, listApiKeys, revokeApiKey } from "../apikey.ts";
+import { getSystemSettings } from "../settings.ts";
 import { getUserId } from "./helpers.ts";
 import { ApiKeyCreateRequestSchema, ErrorSchema } from "./schemas.ts";
 
@@ -68,6 +69,10 @@ const apiKeyCreateRoute = createRoute({
       description: "Unauthorized",
       content: { "application/json": { schema: ErrorSchema } },
     },
+    409: {
+      description: "Active API key limit reached",
+      content: { "application/json": { schema: ErrorSchema } },
+    },
   },
 });
 
@@ -75,8 +80,16 @@ apiKeysApp.openapi(apiKeyCreateRoute, (c) => {
   const userId = getUserId(c);
   if (!userId) return c.json({ error: "Unauthorized" }, 401);
   const body = c.req.valid("json");
-  const result = createApiKey(userId, body.name);
-  return c.json(result, 200);
+  try {
+    const result = createApiKey(userId, getSystemSettings().max_keys_per_user, body.name);
+    c.header("Cache-Control", "no-store");
+    return c.json(result, 200);
+  } catch (error) {
+    if (error instanceof ApiKeyLimitError) {
+      return c.json({ error: error.message }, 409);
+    }
+    throw error;
+  }
 });
 
 const apiKeyDeleteRoute = createRoute({

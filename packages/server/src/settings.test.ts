@@ -1,117 +1,304 @@
-import { beforeAll, describe, expect, it } from "bun:test";
+import { Database } from "bun:sqlite";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { Hono } from "hono";
 
-// DB_PATH, UPLOAD_DIR, and initial cleanup are handled by test-preload.ts
+interface AdminSettings {
+  backend: string;
+  lang: string;
+  parse_method: string;
+  formula_enable: boolean;
+  table_enable: boolean;
+  mineru_url: string;
+  max_upload_mb: number;
+  max_keys_per_user: number;
+  registration_enabled: boolean;
+}
 
-describe("User Settings", () => {
+interface TestUser {
+  id: string;
+  cookie: string;
+}
+
+describe("Global admin settings", () => {
   let app: Hono;
-  let userACookie: string;
-  let userBCookie: string;
+  let admin: TestUser;
+  let user: TestUser;
+  const servers: Array<ReturnType<typeof Bun.serve>> = [];
+  const suiteId = crypto.randomUUID();
+
+  const cookieHeader = (cookie: string) => ({
+    Cookie: `better-auth.session_token=${cookie}`,
+  });
+
+  async function register(label: string): Promise<TestUser> {
+    const email = `${label}-${suiteId}@test.example`;
+    const password = "password123";
+    const response = await app.request("/api/auth/sign-up/email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password, name: label }),
+    });
+    expect(response.status).toBe(200);
+
+    const cookie =
+      response.headers.get("set-cookie")?.match(/better-auth\.session_token=([^;]+)/)?.[1] ?? "";
+    expect(cookie).toBeTruthy();
+
+    const sessionResponse = await app.request("/api/auth/get-session", {
+      headers: cookieHeader(cookie),
+    });
+    expect(sessionResponse.status).toBe(200);
+    const session = (await sessionResponse.json()) as { user: { id: string } };
+    return { id: session.user.id, cookie };
+  }
+
+  async function signIn(email: string): Promise<string> {
+    const response = await app.request("/api/auth/sign-in/email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password: "password123" }),
+    });
+    expect(response.status).toBe(200);
+    const cookie =
+      response.headers.get("set-cookie")?.match(/better-auth\.session_token=([^;]+)/)?.[1] ?? "";
+    expect(cookie).toBeTruthy();
+    return cookie;
+  }
+
+  function settings(overrides: Partial<AdminSettings> = {}): AdminSettings {
+    return {
+      backend: "hybrid-auto-engine",
+      lang: "en",
+      parse_method: "ocr",
+      formula_enable: false,
+      table_enable: false,
+      mineru_url: "http://127.0.0.1:1",
+      max_upload_mb: 100,
+      max_keys_per_user: 5,
+      registration_enabled: true,
+      ...overrides,
+    };
+  }
+
+  async function putSettings(value: AdminSettings): Promise<Response> {
+    return app.request("/api/admin/settings", {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        ...cookieHeader(admin.cookie),
+      },
+      body: JSON.stringify(value),
+    });
+  }
 
   beforeAll(async () => {
     const mod = await import("../index.ts");
     app = mod.app;
 
-    async function register(email: string): Promise<string> {
-      const res = await app.request("/api/auth/sign-up/email", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password: "password123", name: email }),
-      });
-      const setCookie = res.headers.get("set-cookie") ?? "";
-      return setCookie.match(/better-auth\.session_token=([^;]+)/)?.[1] ?? "";
-    }
+    const adminEmail = `admin-${suiteId}@test.example`;
+    admin = await register("admin");
 
-    userACookie = await register("settingsuser-a@test.example");
-    userBCookie = await register("settingsuser-b@test.example");
+    const dbPath = process.env.DB_PATH;
+    if (!dbPath) throw new Error("DB_PATH is required for tests");
+    const db = new Database(dbPath);
+    db.prepare("UPDATE user SET role = 'admin' WHERE id = ?").run(admin.id);
+    db.close();
+
+    admin.cookie = await signIn(adminEmail);
+    user = await register("user");
   });
 
-  function authHeader(c: string) {
-    return { Cookie: `better-auth.session_token=${c}` };
-  }
-
-  const sampleSettings = {
-    backend: "pipeline",
-    lang: "en",
-    parse_method: "ocr",
-    formula_enable: false,
-    table_enable: false,
-    mineru_url: "http://example.test:9000",
-  };
-
-  it("GET returns defaults when user has no saved settings", async () => {
-    const res = await app.request("/api/settings", { headers: authHeader(userACookie) });
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { backend: string; mineru_url: string };
-    expect(body.backend).toBe("hybrid-auto-engine");
-    expect(body.mineru_url).toBe("");
+  afterAll(async () => {
+    await Promise.all(servers.map((server) => server.stop(true)));
   });
 
-  it("PUT persists settings and returns them", async () => {
-    const res = await app.request("/api/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json", ...authHeader(userACookie) },
-      body: JSON.stringify(sampleSettings),
-    });
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as typeof sampleSettings;
-    expect(body).toEqual(sampleSettings);
-  });
+  it("rejects unauthenticated access", async () => {
+    const getResponse = await app.request("/api/admin/settings");
+    expect(getResponse.status).toBe(401);
 
-  it("GET returns the previously saved settings", async () => {
-    const res = await app.request("/api/settings", { headers: authHeader(userACookie) });
-    const body = (await res.json()) as typeof sampleSettings;
-    expect(body).toEqual(sampleSettings);
-  });
-
-  it("does not leak one user's settings to another", async () => {
-    const res = await app.request("/api/settings", { headers: authHeader(userBCookie) });
-    const body = (await res.json()) as { backend: string; mineru_url: string };
-    expect(body.backend).toBe("hybrid-auto-engine");
-    expect(body.mineru_url).toBe("");
-  });
-
-  it("rejects invalid settings with 400", async () => {
-    const res = await app.request("/api/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json", ...authHeader(userACookie) },
-      body: JSON.stringify({ ...sampleSettings, backend: "not-a-backend" }),
-    });
-    expect(res.status).toBe(400);
-  });
-
-  it("GET returns 401 when unauthenticated", async () => {
-    const res = await app.request("/api/settings");
-    expect(res.status).toBe(401);
-  });
-
-  it("PUT returns 401 when unauthenticated", async () => {
-    const res = await app.request("/api/settings", {
+    const putResponse = await app.request("/api/admin/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(sampleSettings),
+      body: JSON.stringify(settings()),
     });
-    expect(res.status).toBe(401);
+    expect(putResponse.status).toBe(401);
   });
 
-  it("getUserSettings returns the saved mineru_url for a user", async () => {
-    const { getUserSettings } = await import("./routes/helpers.ts");
-    const { auth } = await import("./auth.ts");
-    const session = await auth.api.getSession({
-      headers: new Headers(authHeader(userACookie)),
+  it("returns 403 to a normal user session", async () => {
+    const getResponse = await app.request("/api/admin/settings", {
+      headers: cookieHeader(user.cookie),
     });
-    const userId = session!.user.id;
-    const result = getUserSettings(userId);
-    expect(result?.mineru_url).toBe("http://example.test:9000");
+    expect(getResponse.status).toBe(403);
+
+    const putResponse = await app.request("/api/admin/settings", {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        ...cookieHeader(user.cookie),
+      },
+      body: JSON.stringify(settings()),
+    });
+    expect(putResponse.status).toBe(403);
   });
 
-  it("getUserSettings returns null for an unknown user", async () => {
-    const { getUserSettings } = await import("./routes/helpers.ts");
-    expect(getUserSettings("no-such-user-id")).toBeNull();
+  it("returns 403 to an API key, including on reads", async () => {
+    const createResponse = await app.request("/api/api-keys", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...cookieHeader(user.cookie),
+      },
+      body: JSON.stringify({ name: "settings-boundary" }),
+    });
+    expect(createResponse.status).toBe(200);
+    const { key } = (await createResponse.json()) as { key: string };
+
+    const getResponse = await app.request("/api/admin/settings", {
+      headers: { Authorization: `Bearer ${key}` },
+    });
+    expect(getResponse.status).toBe(403);
+
+    const putResponse = await app.request("/api/admin/settings", {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(settings()),
+    });
+    expect(putResponse.status).toBe(403);
   });
 
-  it("getUserSettings returns null when userId is null", async () => {
-    const { getUserSettings } = await import("./routes/helpers.ts");
-    expect(getUserSettings(null)).toBeNull();
+  it("allows an admin session to update and read global settings", async () => {
+    const expected = settings({
+      backend: "pipeline",
+      lang: "japan",
+      parse_method: "auto",
+      formula_enable: true,
+      table_enable: true,
+    });
+
+    const putResponse = await putSettings(expected);
+    expect(putResponse.status).toBe(200);
+    const saved = (await putResponse.json()) as AdminSettings;
+    expect(saved).toMatchObject(expected);
+    expect(saved).not.toHaveProperty("version");
+
+    const getResponse = await app.request("/api/admin/settings", {
+      headers: cookieHeader(admin.cookie),
+    });
+    expect(getResponse.status).toBe(200);
+    const loaded = (await getResponse.json()) as AdminSettings;
+    expect(loaded).toEqual(saved);
+  });
+
+  it("accepts exactly the public settings fields", async () => {
+    const response = await app.request("/api/admin/settings", {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        ...cookieHeader(admin.cookie),
+      },
+      body: JSON.stringify({ ...settings(), version: 99 }),
+    });
+    expect(response.status).toBe(400);
+  });
+
+  it("uses global settings when a user injects multipart overrides", async () => {
+    let globalRequests = 0;
+    let injectedRequests = 0;
+
+    const mineRuResponse = (request: Request, source: "global" | "injected") => {
+      if (source === "global") globalRequests += 1;
+      else injectedRequests += 1;
+
+      const path = new URL(request.url).pathname;
+      if (path === "/tasks" && request.method === "POST") {
+        return Response.json({ task_id: `${source}-${suiteId}` });
+      }
+      if (path.endsWith("/result")) {
+        return Response.json({
+          results: {
+            document: {
+              md_content: `# ${source}`,
+              content_list: [],
+              middle_json: { pdf_info: [] },
+            },
+          },
+        });
+      }
+      return Response.json({ status: "completed" });
+    };
+
+    const globalServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => mineRuResponse(request, "global"),
+    });
+    const injectedServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => mineRuResponse(request, "injected"),
+    });
+    servers.push(globalServer, injectedServer);
+
+    const global = settings({
+      backend: "hybrid-auto-engine",
+      lang: "en",
+      mineru_url: `http://127.0.0.1:${globalServer.port}`,
+    });
+    const settingsResponse = await putSettings(global);
+    expect(settingsResponse.status).toBe(200);
+
+    const keyResponse = await app.request("/api/api-keys", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...cookieHeader(user.cookie),
+      },
+      body: JSON.stringify({ name: "multipart-override" }),
+    });
+    expect(keyResponse.status).toBe(200);
+    const { key } = (await keyResponse.json()) as { key: string };
+
+    const form = new FormData();
+    form.append(
+      "file",
+      new File([`settings-${suiteId}`], `settings-${suiteId}.pdf`, {
+        type: "application/pdf",
+      }),
+    );
+    form.append("backend", "pipeline");
+    form.append("lang", "arabic");
+    form.append("lang_list", "arabic");
+    form.append("mineru_url", `http://127.0.0.1:${injectedServer.port}`);
+
+    const uploadResponse = await app.request("/api/parse", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}` },
+      body: form,
+    });
+    expect(uploadResponse.status).toBe(200);
+    const { id } = (await uploadResponse.json()) as { id: string };
+
+    const deadline = Date.now() + 5000;
+    let task: { backend: string; lang: string; status: string } | undefined;
+    while (Date.now() < deadline) {
+      const detailResponse = await app.request(`/tasks/${id}`, {
+        headers: { Authorization: `Bearer ${key}` },
+      });
+      expect(detailResponse.status).toBe(200);
+      task = (await detailResponse.json()) as typeof task;
+      if (task?.status === "completed" || task?.status === "failed") break;
+      await Bun.sleep(50);
+    }
+
+    expect(task?.backend).toBe(global.backend);
+    expect(task?.lang).toBe(global.lang);
+    expect(globalRequests).toBeGreaterThan(0);
+    expect(injectedRequests).toBe(0);
+
+    const resetResponse = await putSettings(settings());
+    expect(resetResponse.status).toBe(200);
   });
 });

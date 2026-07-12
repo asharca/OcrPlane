@@ -5,11 +5,9 @@ import { useNavigate } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
 import { ErrorState } from "@/components/ui/error-state";
 import { uploadFile } from "../api.ts";
-import { useSettings } from "../SettingsContext.tsx";
 
 export default function UploadPage() {
   const navigate = useNavigate();
-  const { settings, loading } = useSettings();
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
 
@@ -19,14 +17,7 @@ export default function UploadPage() {
       setUploading(true);
       setError("");
       try {
-        const result = await uploadFile(files[0], {
-          backend: settings.backend,
-          lang: settings.lang,
-          parse_method: settings.parse_method === "auto" ? undefined : settings.parse_method,
-          formula_enable: settings.formula_enable,
-          table_enable: settings.table_enable,
-          mineru_url: settings.mineru_url || undefined,
-        });
+        const result = await uploadFile(files[0]);
         navigate(`/task/${result.id}`);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Upload failed");
@@ -34,7 +25,7 @@ export default function UploadPage() {
         setUploading(false);
       }
     },
-    [navigate, settings],
+    [navigate],
   );
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
@@ -48,33 +39,38 @@ export default function UploadPage() {
       "application/vnd.openxmlformats-officedocument.presentationml.presentation": [".pptx"],
     },
     multiple: false,
-    disabled: uploading || loading,
+    disabled: uploading,
   });
 
   return (
-    <div className="max-w-2xl mx-auto mt-16">
-      <div className="text-center mb-8">
-        <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 mb-4">
-          <FileUp className="h-6 w-6 text-primary" />
+    <div className="mx-auto w-full max-w-4xl space-y-6">
+      <header className="border-b pb-5">
+        <p className="mb-1 text-xs font-semibold uppercase text-muted-foreground">Operations</p>
+        <div className="flex items-center gap-3">
+          <div className="flex size-9 items-center justify-center bg-foreground text-background">
+            <FileUp className="size-4" />
+          </div>
+          <div>
+            <h1 className="text-2xl font-semibold">Upload document</h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Submit a file using the system-wide recognition configuration.
+            </p>
+          </div>
         </div>
-        <h2 className="text-2xl font-semibold tracking-tight">Upload Document</h2>
-        <p className="text-sm text-muted-foreground mt-1.5">
-          Drag & drop a PDF, image, Word, or Excel file to extract text
-        </p>
-      </div>
+      </header>
 
       <Card
         className={`
           cursor-pointer transition-all duration-200
           ${isDragActive ? "border-primary bg-primary/5 ring-2 ring-primary/20" : "border-dashed hover:border-primary/50 hover:bg-muted/50"}
-          ${uploading || loading ? "opacity-60 cursor-not-allowed" : ""}
+          ${uploading ? "opacity-60 cursor-not-allowed" : ""}
         `}
       >
-        <CardContent {...getRootProps()} className="py-16">
+        <CardContent {...getRootProps({ "aria-label": "Upload document" })} className="py-16">
           <input {...getInputProps()} />
           <div className="flex flex-col items-center gap-4">
             {uploading ? (
-              <>
+              <div role="status" aria-live="polite" className="flex flex-col items-center gap-4">
                 <div className="flex h-14 w-14 items-center justify-center rounded-full bg-primary/10">
                   <Loader2 className="h-7 w-7 text-primary animate-spin" />
                 </div>
@@ -82,7 +78,7 @@ export default function UploadPage() {
                   <p className="font-medium">Uploading & processing...</p>
                   <p className="text-sm text-muted-foreground mt-1">This may take a moment</p>
                 </div>
-              </>
+              </div>
             ) : isDragActive ? (
               <>
                 <div className="flex h-14 w-14 items-center justify-center rounded-full bg-primary/10">

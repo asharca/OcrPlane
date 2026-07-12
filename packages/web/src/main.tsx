@@ -5,19 +5,19 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import App from "./App.tsx";
-import { SettingsProvider } from "./SettingsContext.tsx";
 import "./index.css";
 
-createRoot(document.getElementById("root")!).render(
+const rootElement = document.getElementById("root");
+if (!rootElement) throw new Error("Application root element is missing");
+
+createRoot(rootElement).render(
   <StrictMode>
     <ThemeProvider>
       <BrowserRouter>
         <AuthProvider>
-          <SettingsProvider>
-            <TooltipProvider>
-              <App />
-            </TooltipProvider>
-          </SettingsProvider>
+          <TooltipProvider>
+            <App />
+          </TooltipProvider>
         </AuthProvider>
       </BrowserRouter>
     </ThemeProvider>

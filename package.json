@@ -1,11 +1,15 @@
 {
   "name": "ocrplane",
   "private": true,
-  "workspaces": ["packages/*"],
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "dev:server": "cd packages/server && bun run --watch index.ts",
     "dev:web": "cd packages/web && bunx vite",
     "dev": "bun run dev:server & bun run dev:web",
+    "admin:create": "cd packages/server && bun run src/scripts/create-admin.ts",
+    "admin:promote": "cd packages/server && bun run src/scripts/promote-admin.ts",
     "build:web": "cd packages/web && bunx vite build",
     "build": "bun run build:web",
     "typecheck": "cd packages/server && tsc --noEmit && cd ../web && tsc -b",

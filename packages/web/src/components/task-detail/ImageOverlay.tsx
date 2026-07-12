@@ -71,14 +71,25 @@ export function ImageOverlay({
                 const isActive = activeIndex === i;
                 const c = typeColor(block.type);
                 return (
-                  // biome-ignore lint/a11y/noStaticElementInteractions: SVG group used as interactive bbox overlay
+                  // biome-ignore lint/a11y/useSemanticElements: SVG regions cannot use HTML button elements.
                   <g
                     // biome-ignore lint/suspicious/noArrayIndexKey: block list is stable for a given task
                     key={i}
                     style={{ cursor: "pointer" }}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Region ${i + 1}: ${block.type}`}
                     onMouseEnter={() => onHover(i)}
                     onMouseLeave={() => onHover(null)}
+                    onFocus={() => onHover(i)}
+                    onBlur={() => onHover(null)}
                     onClick={() => onClick(i)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        onClick(i);
+                      }
+                    }}
                   >
                     <rect
                       x={x0}

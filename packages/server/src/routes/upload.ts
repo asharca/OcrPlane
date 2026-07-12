@@ -3,15 +3,8 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { v4 as uuid } from "uuid";
 import { type OcrTask, stmt } from "../db.ts";
 import { type ParseOptions, parseFile } from "../mineru.ts";
-import {
-  getUserId,
-  getUserSettings,
-  processTask,
-  readUploadFile,
-  saveBuffer,
-  saveForCached,
-  UPLOAD_DIR,
-} from "./helpers.ts";
+import { getSystemSettings } from "../settings.ts";
+import { processTask, readUploadFile, saveBuffer, saveForCached, UPLOAD_DIR } from "./helpers.ts";
 import {
   ApiParseRequestSchema,
   ErrorSchema,
@@ -23,6 +16,12 @@ import {
 mkdirSync(UPLOAD_DIR, { recursive: true });
 
 export const uploadApp = new OpenAPIHono();
+
+function declaredBodyExceedsLimit(contentLength: string | undefined, maxUploadMb: number): boolean {
+  if (!contentLength) return false;
+  const bytes = Number(contentLength);
+  return Number.isFinite(bytes) && bytes > maxUploadMb * 1024 * 1024;
+}
 
 const uploadRoute = createRoute({
   method: "post",
@@ -53,22 +52,27 @@ const uploadRoute = createRoute({
 });
 
 uploadApp.openapi(uploadRoute, async (c) => {
+  const settings = getSystemSettings();
+  if (declaredBodyExceedsLimit(c.req.header("Content-Length"), settings.max_upload_mb)) {
+    return c.json({ error: `Request exceeds the ${settings.max_upload_mb} MB upload limit` }, 400);
+  }
   const body = await c.req.parseBody();
-  const file = body["file"];
+  const file = body.file;
   if (!(file instanceof File)) return c.json({ error: "No file uploaded" }, 400);
+
+  const userId = c.get("user").id;
 
   let buf: ArrayBuffer, hash: string, ext: string;
   try {
-    ({ buf, hash, ext } = await readUploadFile(file));
+    ({ buf, hash, ext } = await readUploadFile(file, settings.max_upload_mb));
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : "Invalid file" }, 400);
   }
   const id = uuid();
-  const backend = String(body["backend"] || "pipeline");
-  const lang = String(body["lang"] || "ch");
-  const userId = getUserId(c);
+  const backend = settings.backend;
+  const lang = settings.lang;
 
-  const existing = stmt.findByHash.get(hash) as OcrTask | undefined;
+  const existing = stmt.findByHash.get(userId, hash, settings.version) as OcrTask | undefined;
   if (existing) {
     const saved = await saveForCached(existing.filename, buf, ext);
     stmt.insertCached.run({
@@ -84,6 +88,7 @@ uploadApp.openapi(uploadRoute, async (c) => {
       $content_list: existing.content_list,
       $pages: existing.pages,
       $user_id: userId,
+      $config_version: settings.version,
     });
     return c.json(
       { id, status: "completed" as const, message: "Duplicate file, returning cached result" },
@@ -104,17 +109,16 @@ uploadApp.openapi(uploadRoute, async (c) => {
     $file_size: buf.byteLength,
     $file_hash: hash,
     $user_id: userId,
+    $config_version: settings.version,
   });
 
   const options: ParseOptions = {
     backend,
     lang_list: [lang],
-    parse_method: body["parse_method"] ? String(body["parse_method"]) : undefined,
-    formula_enable: body["formula_enable"] !== "false",
-    table_enable: body["table_enable"] !== "false",
-    mineru_url: body["mineru_url"]
-      ? String(body["mineru_url"])
-      : getUserSettings(userId)?.mineru_url || undefined,
+    parse_method: settings.parse_method,
+    formula_enable: settings.formula_enable,
+    table_enable: settings.table_enable,
+    mineru_url: settings.mineru_url,
   };
 
   processTask({ id, original_name: file.name }, saved.path, options);
@@ -124,6 +128,7 @@ uploadApp.openapi(uploadRoute, async (c) => {
 const parseAsyncRoute = createRoute({
   method: "post",
   path: "/api/parse",
+  security: [{ BearerAuth: [] }],
   tags: ["API"],
   summary: "Parse file (async)",
   description:
@@ -150,27 +155,27 @@ const parseAsyncRoute = createRoute({
 });
 
 uploadApp.openapi(parseAsyncRoute, async (c) => {
+  const settings = getSystemSettings();
+  if (declaredBodyExceedsLimit(c.req.header("Content-Length"), settings.max_upload_mb)) {
+    return c.json({ error: `Request exceeds the ${settings.max_upload_mb} MB upload limit` }, 400);
+  }
   const body = await c.req.parseBody();
-  const file = body["file"];
+  const file = body.file;
   if (!(file instanceof File)) return c.json({ error: "No file uploaded" }, 400);
+
+  const userId = c.get("user").id;
 
   let buf: ArrayBuffer, hash: string, ext: string;
   try {
-    ({ buf, hash, ext } = await readUploadFile(file));
+    ({ buf, hash, ext } = await readUploadFile(file, settings.max_upload_mb));
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : "Invalid file" }, 400);
   }
   const id = uuid();
-  const backend = String(body["backend"] || "pipeline");
-  const langRaw = body["lang_list"];
-  const langList = Array.isArray(langRaw)
-    ? langRaw.map(String)
-    : langRaw
-      ? [String(langRaw)]
-      : ["ch"];
-  const userId = getUserId(c);
+  const backend = settings.backend;
+  const langList = [settings.lang];
 
-  const existing = stmt.findByHash.get(hash) as OcrTask | undefined;
+  const existing = stmt.findByHash.get(userId, hash, settings.version) as OcrTask | undefined;
   if (existing) {
     const saved = await saveForCached(existing.filename, buf, ext);
     stmt.insertCached.run({
@@ -186,6 +191,7 @@ uploadApp.openapi(parseAsyncRoute, async (c) => {
       $content_list: existing.content_list,
       $pages: existing.pages,
       $user_id: userId,
+      $config_version: settings.version,
     });
     return c.json(
       { id, status: "completed" as const, message: "Duplicate file, returning cached result" },
@@ -206,19 +212,18 @@ uploadApp.openapi(parseAsyncRoute, async (c) => {
     $file_size: buf.byteLength,
     $file_hash: hash,
     $user_id: userId,
+    $config_version: settings.version,
   });
 
   const options: ParseOptions = {
     backend,
     lang_list: langList,
-    parse_method: body["parse_method"] ? String(body["parse_method"]) : undefined,
-    formula_enable: body["formula_enable"] !== "false",
-    table_enable: body["table_enable"] !== "false",
-    start_page_id: body["start_page_id"] ? Number(body["start_page_id"]) : undefined,
-    end_page_id: body["end_page_id"] ? Number(body["end_page_id"]) : undefined,
-    mineru_url: body["mineru_url"]
-      ? String(body["mineru_url"])
-      : getUserSettings(userId)?.mineru_url || undefined,
+    parse_method: settings.parse_method,
+    formula_enable: settings.formula_enable,
+    table_enable: settings.table_enable,
+    start_page_id: body.start_page_id ? Number(body.start_page_id) : undefined,
+    end_page_id: body.end_page_id ? Number(body.end_page_id) : undefined,
+    mineru_url: settings.mineru_url,
   };
 
   processTask({ id, original_name: file.name }, saved.path, options);
@@ -228,6 +233,7 @@ uploadApp.openapi(parseAsyncRoute, async (c) => {
 const parseSyncRoute = createRoute({
   method: "post",
   path: "/api/parse/sync",
+  security: [{ BearerAuth: [] }],
   tags: ["API"],
   summary: "Parse file (sync)",
   description:
@@ -262,27 +268,27 @@ const parseSyncRoute = createRoute({
 });
 
 uploadApp.openapi(parseSyncRoute, async (c) => {
+  const settings = getSystemSettings();
+  if (declaredBodyExceedsLimit(c.req.header("Content-Length"), settings.max_upload_mb)) {
+    return c.json({ error: `Request exceeds the ${settings.max_upload_mb} MB upload limit` }, 400);
+  }
   const body = await c.req.parseBody();
-  const file = body["file"];
+  const file = body.file;
   if (!(file instanceof File)) return c.json({ error: "No file uploaded" }, 400);
+
+  const userId = c.get("user").id;
 
   let buf: ArrayBuffer, hash: string, ext: string;
   try {
-    ({ buf, hash, ext } = await readUploadFile(file));
+    ({ buf, hash, ext } = await readUploadFile(file, settings.max_upload_mb));
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : "Invalid file" }, 400);
   }
   const id = uuid();
-  const backend = String(body["backend"] || "pipeline");
-  const langRaw = body["lang_list"];
-  const langList = Array.isArray(langRaw)
-    ? langRaw.map(String)
-    : langRaw
-      ? [String(langRaw)]
-      : ["ch"];
-  const userId = getUserId(c);
+  const backend = settings.backend;
+  const langList = [settings.lang];
 
-  const existing = stmt.findByHash.get(hash) as OcrTask | undefined;
+  const existing = stmt.findByHash.get(userId, hash, settings.version) as OcrTask | undefined;
   if (existing) {
     const saved = await saveForCached(existing.filename, buf, ext);
     stmt.insertCached.run({
@@ -298,6 +304,7 @@ uploadApp.openapi(parseSyncRoute, async (c) => {
       $content_list: existing.content_list,
       $pages: existing.pages,
       $user_id: userId,
+      $config_version: settings.version,
     });
     return c.json(
       {
@@ -324,19 +331,18 @@ uploadApp.openapi(parseSyncRoute, async (c) => {
     $file_size: buf.byteLength,
     $file_hash: hash,
     $user_id: userId,
+    $config_version: settings.version,
   });
 
   const options: ParseOptions = {
     backend,
     lang_list: langList,
-    parse_method: body["parse_method"] ? String(body["parse_method"]) : undefined,
-    formula_enable: body["formula_enable"] !== "false",
-    table_enable: body["table_enable"] !== "false",
-    start_page_id: body["start_page_id"] ? Number(body["start_page_id"]) : undefined,
-    end_page_id: body["end_page_id"] ? Number(body["end_page_id"]) : undefined,
-    mineru_url: body["mineru_url"]
-      ? String(body["mineru_url"])
-      : getUserSettings(userId)?.mineru_url || undefined,
+    parse_method: settings.parse_method,
+    formula_enable: settings.formula_enable,
+    table_enable: settings.table_enable,
+    start_page_id: body.start_page_id ? Number(body.start_page_id) : undefined,
+    end_page_id: body.end_page_id ? Number(body.end_page_id) : undefined,
+    mineru_url: settings.mineru_url,
   };
 
   try {

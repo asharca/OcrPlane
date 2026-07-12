@@ -17,7 +17,7 @@ export function ThemeToggle() {
         const active = theme === value;
         const id = `theme-${value}`;
         return (
-          <div key={value} className="relative h-6 w-6">
+          <div key={value} className="relative size-8">
             <input
               type="radio"
               id={id}
@@ -25,20 +25,20 @@ export function ThemeToggle() {
               value={value}
               checked={active}
               onChange={() => setTheme(value)}
-              className="sr-only"
+              className="peer sr-only"
               aria-label={label}
             />
             <label
               htmlFor={id}
               title={label}
               className={cn(
-                "inline-flex h-6 w-6 items-center justify-center rounded transition-colors cursor-pointer absolute inset-0",
+                "absolute inset-0 inline-flex size-8 cursor-pointer items-center justify-center rounded transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-ring/60",
                 active
                   ? "bg-muted text-foreground"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted/60",
               )}
             >
-              <Icon className="h-3.5 w-3.5" />
+              <Icon className="size-4" />
             </label>
           </div>
         );

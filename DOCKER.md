@@ -29,13 +29,14 @@ git clone <repo-url>
 cd OcrPlane
 ```
 
-### 2. 修改配置
+### 2. 配置部署密钥
 
-编辑 `docker-compose.yml`，将 `MINERU_URL` 改为你的 MineRU 服务地址：
+在根目录创建 `.env`，至少设置一个随机的会话签名密钥：
 
-```yaml
-environment:
-  - MINERU_URL=http://<your-mineru-host>:8001
+```bash
+BETTER_AUTH_SECRET=<运行 openssl rand -hex 32 生成的值>
+BETTER_AUTH_URL=http://localhost:3001
+CORS_ORIGIN=http://localhost:3001
 ```
 
 ### 3. 启动服务
@@ -44,7 +45,21 @@ environment:
 docker compose up -d
 ```
 
-服务启动后，访问 `http://localhost:3001` 即可使用 Web 界面。
+首次启动后创建管理员账号：
+
+```bash
+docker compose exec ocrplane \
+  bun run admin:create -- admin@example.com 'replace-with-a-strong-password' 'Administrator'
+```
+
+将已经注册的普通用户提升为管理员：
+
+```bash
+docker compose exec ocrplane \
+  bun run admin:promote -- user@example.com
+```
+
+服务启动后访问 `http://localhost:3001`。MineRU 地址和 OCR 策略在管理员控制台中维护。
 
 ### 4. 查看日志
 
@@ -60,10 +75,13 @@ docker compose logs -f ocrplane
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| `MINERU_URL` | `http://10.0.10.2:8001` | MineRU 服务地址（**必须修改**） |
+| `MINERU_URL` | `http://10.0.10.2:8001` | 管理员尚未保存配置时的 MineRU 回退地址 |
 | `DB_PATH` | `/app/data/ocr.db` | SQLite 数据库路径（保持默认以利用 Volume 持久化） |
 | `PORT` | `3001` | 服务监听端口 |
 | `UPLOAD_DIR` | `./uploads` | 上传文件目录（容器内路径） |
+| `BETTER_AUTH_SECRET` | 无 | 会话签名密钥，生产环境必填 |
+| `BETTER_AUTH_URL` | `http://localhost:3001` | 服务对外地址 |
+| `CORS_ORIGIN` | `http://localhost:3001` | 允许携带会话的浏览器来源，多个值用逗号分隔 |
 
 ### 完整配置示例
 

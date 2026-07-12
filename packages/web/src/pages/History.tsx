@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
@@ -53,7 +52,7 @@ function HighlightText({ text, query }: { text: string; query: string }) {
           <mark
             // biome-ignore lint/suspicious/noArrayIndexKey: parts are derived from a stable regex split
             key={i}
-            style={{ background: "#fde047", borderRadius: "2px", padding: "0 1px" }}
+            className="search-highlight"
           >
             {part}
           </mark>
@@ -179,7 +178,8 @@ export default function HistoryPage() {
   const toggleOne = (id: string) => {
     setSelected((prev) => {
       const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   };
@@ -189,14 +189,15 @@ export default function HistoryPage() {
   return (
     <div>
       {/* Header */}
-      <div className="flex items-center justify-between mb-4">
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h2 className="text-2xl font-semibold tracking-tight">History</h2>
+          <p className="mb-1 text-xs font-semibold uppercase text-muted-foreground">Operations</p>
+          <h1 className="text-2xl font-semibold">Tasks</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
-            View and manage your OCR processing history
+            Review OCR work across all users and access channels.
           </p>
         </div>
-        <div className="flex gap-1">
+        <div className="flex flex-wrap gap-1">
           {FILTERS.map((f) => (
             <Button
               key={f.value}
@@ -226,6 +227,7 @@ export default function HistoryPage() {
         {searchInput && (
           <button
             type="button"
+            aria-label="Clear task search"
             onClick={() => setSearchInput("")}
             className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
           >
@@ -251,33 +253,30 @@ export default function HistoryPage() {
       )}
 
       {/* Bulk action bar */}
-      <div
-        className={cn(
-          "flex items-center gap-3 mb-3 px-4 py-2.5 rounded-lg border bg-muted/60 transition-all duration-200 overflow-hidden",
-          selected.size > 0 ? "opacity-100 max-h-16" : "opacity-0 max-h-0 py-0 border-transparent",
-        )}
-      >
-        <span className="text-sm font-medium">{selected.size} selected</span>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="text-muted-foreground"
-          onClick={() => setSelected(new Set())}
-        >
-          Clear
-        </Button>
-        <div className="flex-1" />
-        <Button
-          variant="destructive"
-          size="sm"
-          disabled={bulkDeleting}
-          onClick={handleBulkDelete}
-          className="gap-1.5"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-          {bulkDeleting ? "Deleting…" : `Delete ${selected.size}`}
-        </Button>
-      </div>
+      {selected.size > 0 && (
+        <div className="mb-3 flex items-center gap-3 rounded-lg border bg-muted/60 px-4 py-2.5">
+          <span className="text-sm font-medium">{selected.size} selected</span>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-muted-foreground"
+            onClick={() => setSelected(new Set())}
+          >
+            Clear
+          </Button>
+          <div className="flex-1" />
+          <Button
+            variant="destructive"
+            size="sm"
+            disabled={bulkDeleting}
+            onClick={handleBulkDelete}
+            className="gap-1.5"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {bulkDeleting ? "Deleting…" : `Delete ${selected.size}`}
+          </Button>
+        </div>
+      )}
 
       {loading ? (
         <LoadingSkeleton rows={6} />
@@ -291,8 +290,8 @@ export default function HistoryPage() {
         />
       ) : (
         <>
-          <Card>
-            <Table>
+          <div className="overflow-hidden border">
+            <Table className="table-fixed sm:table-auto">
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-10">
@@ -304,11 +303,12 @@ export default function HistoryPage() {
                     />
                   </TableHead>
                   <TableHead>File</TableHead>
-                  <TableHead>Source</TableHead>
-                  <TableHead>Backend</TableHead>
+                  <TableHead className="hidden lg:table-cell">User</TableHead>
+                  <TableHead className="hidden md:table-cell">Source</TableHead>
+                  <TableHead className="hidden xl:table-cell">Backend</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead>Size</TableHead>
-                  <TableHead>Created</TableHead>
+                  <TableHead className="hidden xl:table-cell">Size</TableHead>
+                  <TableHead className="hidden sm:table-cell">Created</TableHead>
                   <TableHead className="w-10" />
                 </TableRow>
               </TableHeader>
@@ -329,7 +329,7 @@ export default function HistoryPage() {
                           aria-label={`Select ${t.original_name}`}
                         />
                       </TableCell>
-                      <TableCell className="max-w-[260px] font-medium">
+                      <TableCell className="max-w-[140px] font-medium sm:max-w-[260px]">
                         <Link
                           to={`/task/${t.id}`}
                           className="text-primary hover:underline truncate block"
@@ -342,7 +342,10 @@ export default function HistoryPage() {
                           </p>
                         )}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="hidden lg:table-cell text-muted-foreground">
+                        {t.owner_email || "—"}
+                      </TableCell>
+                      <TableCell className="hidden md:table-cell">
                         <Badge
                           variant={t.source === "web" ? "secondary" : "outline"}
                           className="text-[11px]"
@@ -350,7 +353,9 @@ export default function HistoryPage() {
                           {t.source.toUpperCase()}
                         </Badge>
                       </TableCell>
-                      <TableCell className="text-muted-foreground">{t.backend}</TableCell>
+                      <TableCell className="hidden xl:table-cell text-muted-foreground">
+                        {t.backend}
+                      </TableCell>
                       <TableCell>
                         <Badge
                           variant={status.variant}
@@ -374,17 +379,18 @@ export default function HistoryPage() {
                             })()}
                         </Badge>
                       </TableCell>
-                      <TableCell className="text-muted-foreground">
+                      <TableCell className="hidden xl:table-cell text-muted-foreground">
                         {formatSize(t.file_size)}
                       </TableCell>
-                      <TableCell className="text-muted-foreground">
+                      <TableCell className="hidden text-muted-foreground sm:table-cell">
                         {dayjs(t.created_at).format("MM-DD HH:mm")}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="w-10">
                         <Button
                           variant="ghost"
                           size="icon"
                           className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                          aria-label={`Delete ${t.original_name}`}
                           onClick={() => handleDelete(t.id)}
                         >
                           <Trash2 className="h-4 w-4" />
@@ -395,7 +401,7 @@ export default function HistoryPage() {
                 })}
               </TableBody>
             </Table>
-          </Card>
+          </div>
 
           {data.pagination.pages > 1 && (
             <div className="flex items-center justify-center gap-2 mt-4">
@@ -404,6 +410,7 @@ export default function HistoryPage() {
                 size="icon"
                 className="h-8 w-8"
                 disabled={page <= 1}
+                aria-label="Previous task page"
                 onClick={() => setPage(page - 1)}
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -416,6 +423,7 @@ export default function HistoryPage() {
                 size="icon"
                 className="h-8 w-8"
                 disabled={page >= data.pagination.pages}
+                aria-label="Next task page"
                 onClick={() => setPage(page + 1)}
               >
                 <ChevronRight className="h-4 w-4" />

@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
-import { mkdirSync } from "fs";
-import { dirname } from "path";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 
 const DB_PATH = process.env.DB_PATH || "./data/ocr.db";
 mkdirSync(dirname(DB_PATH), { recursive: true });
@@ -112,7 +112,27 @@ runMigration(
      user_id    TEXT PRIMARY KEY,
      settings   TEXT NOT NULL,
      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+);
+
+runMigration(
+  "system_settings",
+  `CREATE TABLE IF NOT EXISTS system_settings (
+     id         INTEGER PRIMARY KEY CHECK (id = 1),
+     settings   TEXT NOT NULL,
+     version    INTEGER NOT NULL DEFAULT 1,
+     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+     updated_by TEXT
    )`,
+);
+runMigration(
+  "add_config_version",
+  "ALTER TABLE tasks ADD COLUMN config_version INTEGER NOT NULL DEFAULT 1",
+);
+runMigration(
+  "idx_user_hash_config",
+  `CREATE INDEX IF NOT EXISTS idx_tasks_user_hash_config
+   ON tasks(user_id, file_hash, config_version, created_at DESC)`,
 );
 
 export interface ContentBlock {
@@ -145,56 +165,103 @@ export interface OcrTask {
   file_size: number;
   file_hash: string | null;
   user_id: string | null;
+  config_version: number;
+  owner_email?: string | null;
 }
 
 export const stmt = {
   insert: db.prepare(
-    `INSERT INTO tasks (id, filename, original_name, status, source, backend, lang, file_size, file_hash, user_id)
-     VALUES ($id, $filename, $original_name, $status, $source, $backend, $lang, $file_size, $file_hash, $user_id)`,
+    `INSERT INTO tasks (id, filename, original_name, status, source, backend, lang, file_size, file_hash, user_id, config_version)
+     VALUES ($id, $filename, $original_name, $status, $source, $backend, $lang, $file_size, $file_hash, $user_id, $config_version)`,
   ),
   insertCached: db.prepare(
-    `INSERT INTO tasks (id, filename, original_name, status, source, backend, lang, file_size, file_hash, result_md, content_list, pages, completed_at, user_id)
-     VALUES ($id, $filename, $original_name, 'completed', $source, $backend, $lang, $file_size, $file_hash, $result_md, $content_list, $pages, datetime('now'), $user_id)`,
+    `INSERT INTO tasks (id, filename, original_name, status, source, backend, lang, file_size, file_hash, result_md, content_list, pages, completed_at, user_id, config_version)
+     VALUES ($id, $filename, $original_name, 'completed', $source, $backend, $lang, $file_size, $file_hash, $result_md, $content_list, $pages, datetime('now'), $user_id, $config_version)`,
   ),
   findByHash: db.prepare(
-    `SELECT * FROM tasks WHERE file_hash = ?1 AND status = 'completed' ORDER BY created_at DESC LIMIT 1`,
+    `SELECT * FROM tasks
+     WHERE user_id = ?1 AND file_hash = ?2 AND config_version = ?3 AND status = 'completed'
+     ORDER BY created_at DESC LIMIT 1`,
   ),
   setResult: db.prepare(
     `UPDATE tasks SET status='completed', result_md=$result_md, content_list=$content_list, pages=$pages, completed_at=datetime('now') WHERE id=$id`,
   ),
   updateContent: db.prepare(
-    `UPDATE tasks SET result_md=$result_md, content_list=$content_list WHERE id=$id AND (user_id = $user_id OR user_id IS NULL)`,
+    `UPDATE tasks SET result_md=$result_md, content_list=$content_list WHERE id=$id AND user_id = $user_id`,
+  ),
+  updateContentAdmin: db.prepare(
+    `UPDATE tasks SET result_md=$result_md, content_list=$content_list WHERE id=$id`,
   ),
   setError: db.prepare(
     `UPDATE tasks SET status='failed', error=$error, completed_at=datetime('now') WHERE id=$id`,
   ),
   setProgress: db.prepare(`UPDATE tasks SET progress=$progress WHERE id=$id`),
   setStatus: db.prepare(`UPDATE tasks SET status=$status WHERE id=$id`),
-  getById: db.prepare(`SELECT * FROM tasks WHERE id=?1 AND (user_id = ?2 OR user_id IS NULL)`),
+  setConfig: db.prepare(
+    `UPDATE tasks
+     SET backend=$backend, lang=$lang, config_version=$config_version
+     WHERE id=$id`,
+  ),
+  getById: db.prepare(`SELECT * FROM tasks WHERE id=?1 AND user_id = ?2`),
+  getByIdAdmin: {
+    get: (id: string) =>
+      db
+        .prepare(
+          `SELECT tasks.*, user.email AS owner_email
+           FROM tasks LEFT JOIN user ON user.id = tasks.user_id
+           WHERE tasks.id = ?1`,
+        )
+        .get(id),
+  },
   list: db.prepare(
     `SELECT id, filename, original_name, status, source, backend, lang, progress, error,
             created_at, completed_at, file_size
-     FROM tasks WHERE user_id = ?1 OR user_id IS NULL ORDER BY created_at DESC LIMIT ?2 OFFSET ?3`,
+     FROM tasks WHERE user_id = ?1 ORDER BY created_at DESC LIMIT ?2 OFFSET ?3`,
   ),
   listBySource: db.prepare(
     `SELECT id, filename, original_name, status, source, backend, lang, progress, error,
             created_at, completed_at, file_size
-     FROM tasks WHERE source=?1 AND (user_id = ?2 OR user_id IS NULL) ORDER BY created_at DESC LIMIT ?3 OFFSET ?4`,
+     FROM tasks WHERE source=?1 AND user_id = ?2 ORDER BY created_at DESC LIMIT ?3 OFFSET ?4`,
   ),
-  count: db.prepare(`SELECT COUNT(*) as total FROM tasks WHERE user_id = ?1 OR user_id IS NULL`),
-  countBySource: db.prepare(
-    `SELECT COUNT(*) as total FROM tasks WHERE source=?1 AND (user_id = ?2 OR user_id IS NULL)`,
-  ),
+  listAdmin: {
+    all: (limit: number, offset: number) =>
+      db
+        .prepare(
+          `SELECT tasks.id, tasks.filename, tasks.original_name, tasks.status, tasks.source,
+                  tasks.backend, tasks.lang, tasks.progress, tasks.error, tasks.created_at,
+                  tasks.completed_at, tasks.file_size, user.email AS owner_email
+           FROM tasks LEFT JOIN user ON user.id = tasks.user_id
+           ORDER BY tasks.created_at DESC LIMIT ?1 OFFSET ?2`,
+        )
+        .all(limit, offset),
+  },
+  listAdminBySource: {
+    all: (source: string, limit: number, offset: number) =>
+      db
+        .prepare(
+          `SELECT tasks.id, tasks.filename, tasks.original_name, tasks.status, tasks.source,
+                  tasks.backend, tasks.lang, tasks.progress, tasks.error, tasks.created_at,
+                  tasks.completed_at, tasks.file_size, user.email AS owner_email
+           FROM tasks LEFT JOIN user ON user.id = tasks.user_id
+           WHERE tasks.source = ?1
+           ORDER BY tasks.created_at DESC LIMIT ?2 OFFSET ?3`,
+        )
+        .all(source, limit, offset),
+  },
+  count: db.prepare(`SELECT COUNT(*) as total FROM tasks WHERE user_id = ?1`),
+  countAdmin: db.prepare(`SELECT COUNT(*) as total FROM tasks`),
+  countAdminBySource: db.prepare(`SELECT COUNT(*) as total FROM tasks WHERE source = ?1`),
+  countBySource: db.prepare(`SELECT COUNT(*) as total FROM tasks WHERE source=?1 AND user_id = ?2`),
   countSearch: db.prepare(
     `SELECT COUNT(*) as total
      FROM tasks
-     WHERE (user_id = ?1 OR user_id IS NULL)
+     WHERE user_id = ?1
        AND id IN (SELECT task_id FROM tasks_fts WHERE tasks_fts MATCH ?2)`,
   ),
   countBySourceSearch: db.prepare(
     `SELECT COUNT(*) as total
      FROM tasks
-     WHERE source = ?1 AND (user_id = ?2 OR user_id IS NULL)
+     WHERE source = ?1 AND user_id = ?2
        AND id IN (SELECT task_id FROM tasks_fts WHERE tasks_fts MATCH ?3)`,
   ),
   listSearch: db.prepare(
@@ -203,7 +270,7 @@ export const stmt = {
             snippet(tasks_fts, 2, '', '', '…', 15) as fts_snippet
      FROM tasks t
      JOIN tasks_fts ON tasks_fts.task_id = t.id
-     WHERE (t.user_id = ?1 OR t.user_id IS NULL)
+     WHERE t.user_id = ?1
        AND tasks_fts MATCH ?2
      ORDER BY t.created_at DESC LIMIT ?3 OFFSET ?4`,
   ),
@@ -213,24 +280,78 @@ export const stmt = {
             snippet(tasks_fts, 2, '', '', '…', 15) as fts_snippet
      FROM tasks t
      JOIN tasks_fts ON tasks_fts.task_id = t.id
-     WHERE t.source = ?1 AND (t.user_id = ?2 OR t.user_id IS NULL)
+     WHERE t.source = ?1 AND t.user_id = ?2
        AND tasks_fts MATCH ?3
      ORDER BY t.created_at DESC LIMIT ?4 OFFSET ?5`,
   ),
-  deleteById: db.prepare(`DELETE FROM tasks WHERE id=?1 AND (user_id = ?2 OR user_id IS NULL)`),
+  countAdminSearch: db.prepare(
+    `SELECT COUNT(*) as total FROM tasks
+     WHERE id IN (SELECT task_id FROM tasks_fts WHERE tasks_fts MATCH ?1)`,
+  ),
+  countAdminBySourceSearch: db.prepare(
+    `SELECT COUNT(*) as total FROM tasks
+     WHERE source = ?1 AND id IN (SELECT task_id FROM tasks_fts WHERE tasks_fts MATCH ?2)`,
+  ),
+  listAdminSearch: {
+    all: (search: string, limit: number, offset: number) =>
+      db
+        .prepare(
+          `SELECT t.id, t.filename, t.original_name, t.status, t.source, t.backend, t.lang,
+                  t.progress, t.error, t.created_at, t.completed_at, t.file_size, t.result_md,
+                  user.email AS owner_email,
+                  snippet(tasks_fts, 2, '', '', '…', 15) as fts_snippet
+           FROM tasks t
+           JOIN tasks_fts ON tasks_fts.task_id = t.id
+           LEFT JOIN user ON user.id = t.user_id
+           WHERE tasks_fts MATCH ?1
+           ORDER BY t.created_at DESC LIMIT ?2 OFFSET ?3`,
+        )
+        .all(search, limit, offset),
+  },
+  listAdminBySourceSearch: {
+    all: (source: string, search: string, limit: number, offset: number) =>
+      db
+        .prepare(
+          `SELECT t.id, t.filename, t.original_name, t.status, t.source, t.backend, t.lang,
+                  t.progress, t.error, t.created_at, t.completed_at, t.file_size, t.result_md,
+                  user.email AS owner_email,
+                  snippet(tasks_fts, 2, '', '', '…', 15) as fts_snippet
+           FROM tasks t
+           JOIN tasks_fts ON tasks_fts.task_id = t.id
+           LEFT JOIN user ON user.id = t.user_id
+           WHERE t.source = ?1 AND tasks_fts MATCH ?2
+           ORDER BY t.created_at DESC LIMIT ?3 OFFSET ?4`,
+        )
+        .all(source, search, limit, offset),
+  },
+  deleteById: db.prepare(`DELETE FROM tasks WHERE id=?1 AND user_id = ?2`),
+  deleteByIdAdmin: db.prepare(`DELETE FROM tasks WHERE id=?1`),
   deleteByIds: (ids: string[], userId: string) => {
     const placeholders = ids.map((_, i) => `?${i + 2}`).join(",");
     return db
-      .prepare(
-        `DELETE FROM tasks WHERE id IN (${placeholders}) AND (user_id = ?1 OR user_id IS NULL)`,
-      )
+      .prepare(`DELETE FROM tasks WHERE id IN (${placeholders}) AND user_id = ?1`)
       .run(userId, ...ids);
+  },
+  deleteByIdsAdmin: (ids: string[]) => {
+    const placeholders = ids.map((_, i) => `?${i + 1}`).join(",");
+    return db.prepare(`DELETE FROM tasks WHERE id IN (${placeholders})`).run(...ids);
   },
   getSettings: db.prepare(`SELECT settings FROM user_settings WHERE user_id = ?1`),
   upsertSettings: db.prepare(
     `INSERT INTO user_settings (user_id, settings, updated_at)
      VALUES ($user_id, $settings, datetime('now'))
      ON CONFLICT(user_id) DO UPDATE SET settings = $settings, updated_at = datetime('now')`,
+  ),
+  getSystemSettings: db.prepare(
+    `SELECT settings, version, updated_at, updated_by FROM system_settings WHERE id = 1`,
+  ),
+  insertSystemSettings: db.prepare(
+    `INSERT OR IGNORE INTO system_settings (id, settings, version) VALUES (1, ?1, 1)`,
+  ),
+  updateSystemSettings: db.prepare(
+    `UPDATE system_settings
+     SET settings = $settings, version = version + 1, updated_at = datetime('now'), updated_by = $updated_by
+     WHERE id = 1`,
   ),
 };
 
