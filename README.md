@@ -6,7 +6,8 @@
 
 - 📄 **多格式支持**：PDF、PNG、JPG、JPEG、TIFF、BMP、GIF
 - 🚀 **异步 & 同步接口**：支持提交任务后轮询结果，也支持直接同步等待
-- 🌐 **Web 管理界面**：可视化上传文件、查看任务进度与结果
+- 🔑 **Key 自助控制台**：普通用户只需创建、查看和撤销自己的 API Key
+- 🛡️ **管理员控制台**：统一维护 MineRU、识别策略、注册与 Key 配额，并查看运行概况
 - 🔁 **文件去重缓存**：相同文件（SHA-256 哈希）自动复用已有结果，无需重复解析
 - 📐 **公式 & 表格识别**：可开关的公式、表格结构化提取
 - 📝 **Markdown 输出**：结果以 Markdown 格式返回，图片内联为 Base64
@@ -83,8 +84,18 @@ cd OcrPlane
 # 安装依赖
 bun install
 
+# 配置认证密钥（生产环境必须使用随机值）
+cp packages/server/.env.example packages/server/.env
+# 编辑 packages/server/.env，至少设置 BETTER_AUTH_SECRET
+
 # 同时启动前端开发服务器与后端服务
 bun run dev
+
+# 另开终端创建首个管理员（不会覆盖已存在的普通用户）
+bun run admin:create -- admin@example.com 'replace-with-a-strong-password' 'Administrator'
+
+# 将已经注册的普通用户提升为管理员
+bun run admin:promote -- user@example.com
 ```
 
 - 前端开发服务器：`http://localhost:5173`
@@ -112,6 +123,11 @@ bun run dev:web
 | `DB_PATH` | `./data/ocr.db` | SQLite 数据库文件路径 |
 | `PORT` | `3001` | 后端监听端口 |
 | `UPLOAD_DIR` | `./uploads` | 上传文件存储目录 |
+| `BETTER_AUTH_SECRET` | 开发环境测试值 | 会话签名密钥；生产环境必须显式设置 |
+| `BETTER_AUTH_URL` | `http://localhost:5173` | Better Auth 对外基础地址 |
+| `CORS_ORIGIN` | `http://localhost:5173` | 允许携带会话的浏览器来源，多个值用逗号分隔 |
+
+MineRU 地址、识别后端、默认语言、解析方式、公式/表格识别、上传大小、注册开关和每用户 Key 上限均在管理员控制台中维护。环境变量 `MINERU_URL` 只作为尚未保存系统配置时的初始回退值。
 
 ## API 接口概览
 
@@ -144,14 +160,14 @@ table_enable=true
 ```http
 POST /api/parse
 Content-Type: multipart/form-data
+Authorization: Bearer mk_xxxxxxxxxxxxxxxx
 
 file=<文件>
-backend=pipeline
-lang_list=ch              # 可多次传递以指定多语言
 start_page_id=0           # 起始页（0-indexed）
 end_page_id=5             # 结束页（0-indexed）
-mineru_url=http://...     # 可覆盖默认 MineRU 地址
 ```
+
+OCR 引擎参数由管理员统一配置，调用方不能逐请求覆盖 MineRU 地址或识别策略。
 
 #### 同步解析（阻塞等待结果）
 

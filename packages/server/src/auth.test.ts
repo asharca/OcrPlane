@@ -7,6 +7,7 @@ describe("Auth & Data Isolation", () => {
   let app: Hono;
   let userA: { email: string; password: string; sessionCookie?: string };
   let userB: { email: string; password: string; sessionCookie?: string };
+  const suiteId = crypto.randomUUID();
 
   beforeAll(async () => {
     const mod = await import("../index.ts");
@@ -27,13 +28,12 @@ describe("Auth & Data Isolation", () => {
 
   it("should reject unauthenticated upload", async () => {
     const res = await app.request("/upload", { method: "POST" });
-    // 400 because no file uploaded, but auth middleware should still run
-    expect(res.status).toBeOneOf([401, 400]);
+    expect(res.status).toBe(401);
   });
 
   it("should reject unauthenticated task list", async () => {
     const res = await app.request("/tasks");
-    expect([401, 404, 200]).toContain(res.status);
+    expect(res.status).toBe(401);
   });
 
   it("should reject unauthenticated /api/parse", async () => {
@@ -84,8 +84,8 @@ describe("Auth & Data Isolation", () => {
   });
 
   it("should register and login users", async () => {
-    userA = { email: "usera@example.com", password: "password123" };
-    userB = { email: "userb@example.com", password: "password123" };
+    userA = { email: `user-a-${suiteId}@example.com`, password: "password123" };
+    userB = { email: `user-b-${suiteId}@example.com`, password: "password123" };
     userA.sessionCookie = await registerAndLogin(userA.email, userA.password);
     userB.sessionCookie = await registerAndLogin(userB.email, userB.password);
     expect(userA.sessionCookie).toBeTruthy();
@@ -184,7 +184,7 @@ describe("Auth & Data Isolation", () => {
   });
 
   it("rejects duplicate email on sign-up", async () => {
-    const email = `dup-${Date.now()}@example.com`;
+    const email = `dup-${crypto.randomUUID()}@example.com`;
     const first = await app.request("/api/auth/sign-up/email", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -203,7 +203,7 @@ describe("Auth & Data Isolation", () => {
   });
 
   it("session cookie is rejected after sign-out", async () => {
-    const email = `signout-${Date.now()}@example.com`;
+    const email = `signout-${crypto.randomUUID()}@example.com`;
 
     const signUp = await app.request("/api/auth/sign-up/email", {
       method: "POST",

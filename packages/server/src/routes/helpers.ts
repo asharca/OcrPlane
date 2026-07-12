@@ -3,7 +3,6 @@ import { extname, join } from "node:path";
 import { v4 as uuid } from "uuid";
 import type { AuthUser } from "../auth.ts";
 import { type OcrTask, stmt } from "../db.ts";
-import type { Settings } from "./schemas.ts";
 import { type ParseOptions, parseFile } from "../mineru.ts";
 
 export const UPLOAD_DIR = process.env.UPLOAD_DIR || "./uploads";
@@ -43,22 +42,14 @@ export function getUserId(c: { get: (key: string) => unknown }): string | null {
   return user?.id ?? null;
 }
 
-export function getUserSettings(userId: string | null): Settings | null {
-  if (!userId) return null;
-  const row = stmt.getSettings.get(userId) as { settings: string } | undefined;
-  if (!row) return null;
-  try {
-    return JSON.parse(row.settings) as Settings;
-  } catch {
-    return null;
-  }
-}
-
 export async function readUploadFile(
   file: File,
+  maxUploadMb: number,
 ): Promise<{ buf: ArrayBuffer; hash: string; ext: string }> {
   const ext = extname(file.name).toLowerCase();
   if (!ALLOWED_EXTS.has(ext)) throw new Error(`Unsupported file type: ${ext}`);
+  const maxBytes = maxUploadMb * 1024 * 1024;
+  if (file.size > maxBytes) throw new Error(`File exceeds the ${maxUploadMb} MB upload limit`);
 
   const buf = await file.arrayBuffer();
   const hash = new Bun.CryptoHasher("sha256").update(buf).digest("hex");

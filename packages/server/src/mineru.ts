@@ -1,5 +1,5 @@
+import { mkdirSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
-import { mkdirSync } from "fs";
 import { degrees, PDFDocument } from "pdf-lib";
 import sharp from "sharp";
 import { v4 as uuid } from "uuid";

@@ -2,7 +2,7 @@ import { CheckCircle, ChevronLeft, ChevronRight, Download, Loader2, RotateCw } f
 import { useEffect, useRef, useState } from "react";
 import { Document, Page } from "react-pdf";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ContentBlock } from "../../api.ts";
@@ -81,8 +81,9 @@ export function PdfViewer({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7"
+                className="size-9 md:size-7"
                 disabled={currentPage <= 1}
+                aria-label="Previous PDF page"
                 onClick={() => onPageChange(currentPage - 1)}
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -93,8 +94,9 @@ export function PdfViewer({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7"
+                className="size-9 md:size-7"
                 disabled={currentPage >= numPages}
+                aria-label="Next PDF page"
                 onClick={() => onPageChange(currentPage + 1)}
               >
                 <ChevronRight className="h-4 w-4" />
@@ -104,13 +106,14 @@ export function PdfViewer({
           )}
 
           <Tooltip>
-            <TooltipTrigger>
+            <TooltipTrigger render={<span />}>
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7 text-muted-foreground"
+                className="size-9 text-muted-foreground md:size-7"
                 onClick={onRotate}
                 disabled={rotating}
+                aria-label="Rotate PDF page 90 degrees"
               >
                 <RotateCw className="h-4 w-4" />
               </Button>
@@ -125,11 +128,11 @@ export function PdfViewer({
           )}
           {totalRotatedPages > 0 && (
             <Tooltip>
-              <TooltipTrigger>
+              <TooltipTrigger render={<span />}>
                 <Button
                   variant="default"
                   size="sm"
-                  className="h-7 px-2.5 gap-1 text-xs"
+                  className="h-9 gap-1 px-2.5 text-xs md:h-7"
                   onClick={onConfirmRotate}
                   disabled={rotating}
                 >
@@ -148,11 +151,15 @@ export function PdfViewer({
           <Separator orientation="vertical" className="h-4 mx-1" />
 
           <Tooltip>
-            <TooltipTrigger>
-              <a href={src} target="_blank" rel="noreferrer">
-                <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground">
-                  <Download className="h-4 w-4" />
-                </Button>
+            <TooltipTrigger render={<span />}>
+              <a
+                href={src}
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Download source PDF"
+                className={`${buttonVariants({ variant: "ghost", size: "icon" })} size-9 text-muted-foreground md:size-7`}
+              >
+                <Download className="h-4 w-4" />
               </a>
             </TooltipTrigger>
             <TooltipContent>Download PDF</TooltipContent>
@@ -215,13 +222,24 @@ export function PdfViewer({
                   const labelH = Math.round(overlayH * 0.02);
                   const fs = Math.round(Math.min(overlayW, overlayH) * 0.012);
                   return (
-                    // biome-ignore lint/a11y/noStaticElementInteractions: SVG group used as interactive bbox overlay
+                    // biome-ignore lint/a11y/useSemanticElements: SVG regions cannot use HTML button elements.
                     <g
                       key={globalIdx}
                       style={{ cursor: "pointer", pointerEvents: "all" }}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Region ${globalIdx + 1}: ${block.type}`}
                       onMouseEnter={() => onHover(globalIdx)}
                       onMouseLeave={() => onHover(null)}
+                      onFocus={() => onHover(globalIdx)}
+                      onBlur={() => onHover(null)}
                       onClick={() => onClick(globalIdx)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          onClick(globalIdx);
+                        }
+                      }}
                     >
                       <rect
                         x={x0}

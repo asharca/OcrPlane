@@ -1,4 +1,4 @@
-import type { OcrSettings } from "./settings.ts";
+import type { AdminSettings } from "./settings.ts";
 
 export interface ContentBlock {
   type: string;
@@ -34,6 +34,7 @@ export interface OcrTask {
   completed_at: string | null;
   file_size: number;
   snippet?: string | null;
+  owner_email?: string;
 }
 
 export interface TaskListResponse {
@@ -43,15 +44,6 @@ export interface TaskListResponse {
 
 export function fileUrl(filename: string): string {
   return `/files/${filename}`;
-}
-
-export interface UploadOptions {
-  backend?: string;
-  lang?: string;
-  parse_method?: string;
-  formula_enable?: boolean;
-  table_enable?: boolean;
-  mineru_url?: string;
 }
 
 async function apiFetch(url: string, options: RequestInit = {}): Promise<Response> {
@@ -66,20 +58,29 @@ async function apiFetch(url: string, options: RequestInit = {}): Promise<Respons
   return res;
 }
 
-export async function uploadFile(file: File, options: UploadOptions): Promise<{ id: string }> {
+async function errorMessage(res: Response): Promise<string> {
+  const fallback = `${res.status} ${res.statusText}`.trim();
+  const text = await res.text();
+  if (!text) return fallback || "Request failed";
+  try {
+    const body = JSON.parse(text) as { error?: string; message?: string };
+    return body.message || body.error || fallback || "Request failed";
+  } catch {
+    return text;
+  }
+}
+
+async function expectJson<T>(res: Response): Promise<T> {
+  if (!res.ok) throw new Error(await errorMessage(res));
+  return res.json() as Promise<T>;
+}
+
+export async function uploadFile(file: File): Promise<{ id: string }> {
   const form = new FormData();
   form.append("file", file);
-  if (options.backend) form.append("backend", options.backend);
-  if (options.lang) form.append("lang", options.lang);
-  if (options.parse_method) form.append("parse_method", options.parse_method);
-  if (options.formula_enable !== undefined)
-    form.append("formula_enable", String(options.formula_enable));
-  if (options.table_enable !== undefined) form.append("table_enable", String(options.table_enable));
-  if (options.mineru_url) form.append("mineru_url", options.mineru_url);
 
   const res = await apiFetch("/upload", { method: "POST", body: form });
-  if (!res.ok) throw new Error(await res.text());
-  return res.json();
+  return expectJson(res);
 }
 
 export async function getTasks(
@@ -135,12 +136,6 @@ export interface ReprocessOptions {
   rotate_pages?: number[];
   rotations?: Record<string, number>;
   page_indices?: number[];
-  backend?: string;
-  lang?: string;
-  parse_method?: string;
-  formula_enable?: boolean;
-  table_enable?: boolean;
-  mineru_url?: string;
 }
 
 export async function reprocessTask(
@@ -167,8 +162,7 @@ export interface ApiKey {
 
 export async function listApiKeys(): Promise<ApiKey[]> {
   const res = await apiFetch("/api/api-keys");
-  if (!res.ok) throw new Error(await res.text());
-  return res.json();
+  return expectJson(res);
 }
 
 export async function createApiKey(name?: string): Promise<{ key: string; prefix: string }> {
@@ -177,27 +171,75 @@ export async function createApiKey(name?: string): Promise<{ key: string; prefix
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name }),
   });
-  if (!res.ok) throw new Error(await res.text());
-  return res.json();
+  return expectJson(res);
 }
 
 export async function revokeApiKey(id: string): Promise<void> {
   const res = await apiFetch(`/api/api-keys/${id}`, { method: "DELETE" });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await errorMessage(res));
 }
 
-export async function getSettings(): Promise<OcrSettings> {
-  const res = await apiFetch("/api/settings");
-  if (!res.ok) throw new Error(await res.text());
-  return res.json();
+export interface AdminSettingsTestResult {
+  ok: boolean;
+  status: number;
+  latency_ms: number;
+  message: string;
 }
 
-export async function updateSettings(settings: OcrSettings): Promise<OcrSettings> {
-  const res = await apiFetch("/api/settings", {
+export interface AdminOverview {
+  users: number;
+  active_keys: number;
+  tasks: {
+    total: number;
+    pending: number;
+    processing: number;
+    completed: number;
+    failed: number;
+  };
+  storage_bytes: number;
+}
+
+export interface AdminUser {
+  id: string;
+  name: string | null;
+  email: string;
+  role: "user" | "admin";
+  created_at: string;
+  active_keys: number;
+  task_count: number;
+  last_task_at: string | null;
+}
+
+export interface AdminUsersResponse {
+  users: AdminUser[];
+  total: number;
+}
+
+export async function getAdminSettings(): Promise<AdminSettings> {
+  const res = await apiFetch("/api/admin/settings");
+  return expectJson(res);
+}
+
+export async function updateAdminSettings(settings: AdminSettings): Promise<AdminSettings> {
+  const res = await apiFetch("/api/admin/settings", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(settings),
   });
-  if (!res.ok) throw new Error(await res.text());
-  return res.json();
+  return expectJson(res);
+}
+
+export async function testAdminSettings(): Promise<AdminSettingsTestResult> {
+  const res = await apiFetch("/api/admin/settings/test", { method: "POST" });
+  return expectJson(res);
+}
+
+export async function getAdminOverview(): Promise<AdminOverview> {
+  const res = await apiFetch("/api/admin/overview");
+  return expectJson(res);
+}
+
+export async function getAdminUsers(): Promise<AdminUsersResponse> {
+  const res = await apiFetch("/api/admin/users");
+  return expectJson(res);
 }

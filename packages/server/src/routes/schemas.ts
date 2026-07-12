@@ -49,6 +49,8 @@ export const TaskSchema = z
     completed_at: z.string().nullable(),
     file_size: z.number(),
     user_id: z.string().nullable().optional(),
+    config_version: z.number().int().optional(),
+    owner_email: z.string().email().nullable().optional(),
   })
   .openapi("Task");
 
@@ -67,6 +69,7 @@ export const TaskSummarySchema = z
     completed_at: z.string().nullable(),
     file_size: z.number(),
     snippet: z.string().nullable().optional(),
+    owner_email: z.string().email().nullable().optional(),
   })
   .openapi("TaskSummary");
 
@@ -107,22 +110,6 @@ export const SyncResultSchema = z
 export const UploadRequestSchema = z
   .object({
     file: z.any(),
-    backend: z
-      .enum([
-        "pipeline",
-        "vlm-auto-engine",
-        "hybrid-auto-engine",
-        "vlm-http-client",
-        "hybrid-http-client",
-      ])
-      .optional(),
-    lang: z
-      .enum(["ch", "en", "japan", "korean", "latin", "arabic", "cyrillic", "devanagari"])
-      .optional(),
-    parse_method: z.enum(["auto", "ocr", "txt"]).optional(),
-    formula_enable: z.enum(["true", "false"]).optional(),
-    table_enable: z.enum(["true", "false"]).optional(),
-    mineru_url: z.string().optional(),
   })
   .openapi("UploadRequest", {
     description: "Upload a PDF, image (PNG/JPG/TIFF/BMP/GIF), DOCX, XLSX, XLS, PPTX, or CSV file.",
@@ -131,22 +118,8 @@ export const UploadRequestSchema = z
 export const ApiParseRequestSchema = z
   .object({
     file: z.any(),
-    backend: z
-      .enum([
-        "pipeline",
-        "vlm-auto-engine",
-        "hybrid-auto-engine",
-        "vlm-http-client",
-        "hybrid-http-client",
-      ])
-      .optional(),
-    lang_list: z.union([z.string(), z.array(z.string())]).optional(),
-    parse_method: z.enum(["auto", "ocr", "txt"]).optional(),
-    formula_enable: z.enum(["true", "false"]).optional(),
-    table_enable: z.enum(["true", "false"]).optional(),
     start_page_id: z.string().optional(),
     end_page_id: z.string().optional(),
-    mineru_url: z.string().optional(),
   })
   .openapi("ApiParseRequest");
 
@@ -163,42 +136,10 @@ export const ReprocessRequestSchema = z
     rotate_pages: z.array(z.number()).optional(),
     rotations: z.record(z.string(), z.number()).optional(),
     page_indices: z.array(z.number()).optional(),
-    backend: z.string().optional(),
-    lang: z.string().optional(),
-    parse_method: z.string().optional(),
-    formula_enable: z.boolean().optional(),
-    table_enable: z.boolean().optional(),
-    mineru_url: z.string().optional(),
   })
   .openapi("ReprocessRequest");
 
 export const BatchDeleteRequestSchema = z.object({ ids: z.array(z.string().uuid()) });
-export const ApiKeyCreateRequestSchema = z.object({ name: z.string().optional() });
-
-export const SettingsSchema = z
-  .object({
-    backend: z.enum([
-      "pipeline",
-      "vlm-auto-engine",
-      "hybrid-auto-engine",
-      "vlm-http-client",
-      "hybrid-http-client",
-    ]),
-    lang: z.enum(["ch", "en", "japan", "korean", "latin", "arabic", "cyrillic", "devanagari"]),
-    parse_method: z.enum(["auto", "ocr", "txt"]),
-    formula_enable: z.boolean(),
-    table_enable: z.boolean(),
-    mineru_url: z.string(),
-  })
-  .openapi("Settings");
-
-export type Settings = z.infer<typeof SettingsSchema>;
-
-export const DEFAULT_SETTINGS: Settings = {
-  backend: "hybrid-auto-engine",
-  lang: "ch",
-  parse_method: "auto",
-  formula_enable: true,
-  table_enable: true,
-  mineru_url: "",
-};
+export const ApiKeyCreateRequestSchema = z.object({
+  name: z.string().trim().min(1).max(64).optional(),
+});

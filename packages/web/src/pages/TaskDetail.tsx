@@ -17,6 +17,7 @@ import {
   Search,
   X,
 } from "lucide-react";
+import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/AnnotationLayer.css";
@@ -24,7 +25,7 @@ import "react-pdf/dist/Page/TextLayer.css";
 import { Link, useParams } from "react-router-dom";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -52,16 +53,32 @@ import { PdfViewer } from "../components/task-detail/PdfViewer.tsx";
 import { RenderedView } from "../components/task-detail/RenderedView.tsx";
 import { useDebounce } from "../components/task-detail/utils.tsx";
 
-pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-  "pdfjs-dist/build/pdf.worker.min.mjs",
-  import.meta.url,
-).toString();
+pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 // ---- Helpers ----
 
 function basename(name: string): string {
   const stripped = name.replace(/\.[^.]+$/, "");
   return stripped || name;
+}
+
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia(query).matches
+      : false,
+  );
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const mediaQuery = window.matchMedia(query);
+    const handleChange = (event: MediaQueryListEvent) => setMatches(event.matches);
+    setMatches(mediaQuery.matches);
+    mediaQuery.addEventListener("change", handleChange);
+    return () => mediaQuery.removeEventListener("change", handleChange);
+  }, [query]);
+
+  return matches;
 }
 
 // ---- Status config ----
@@ -86,6 +103,8 @@ export default function TaskDetail() {
   const [pdfPage, setPdfPage] = useState(1);
   const [viewMode, setViewMode] = useState<"document" | "blocks">("document");
   const [docPanelOpen, setDocPanelOpen] = useState(true);
+  const [mobilePane, setMobilePane] = useState<"source" | "result">("result");
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
   const blockRefs = useRef<Map<number, HTMLDivElement>>(new Map());
 
   // Edit state
@@ -189,27 +208,40 @@ export default function TaskDetail() {
       if (count === 0) return;
       const idx = searchMatchIndex % count;
       marks.forEach((m, i) => {
-        m.style.background = i === idx ? "#ea580c" : "#fde047";
-        m.style.color = i === idx ? "#fff" : "inherit";
+        m.classList.toggle("search-highlight-active", i === idx);
       });
       marks[idx]?.scrollIntoView({ behavior: "smooth", block: "center" });
     }, 50);
     return () => clearTimeout(t);
-  }, [debouncedDocSearch, searchMatchIndex, task?.result_md, viewMode]);
+  }, [debouncedDocSearch, searchMatchIndex, task?.result_md, viewMode, mobilePane]);
 
   const scrollToBlock = useCallback((i: number) => {
     blockRefs.current.get(i)?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, []);
+  const pendingBlockScrollRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const blockIndex = pendingBlockScrollRef.current;
+    if (blockIndex === null || viewMode !== "blocks" || (!isDesktop && mobilePane !== "result")) {
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      scrollToBlock(blockIndex);
+      pendingBlockScrollRef.current = null;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isDesktop, mobilePane, scrollToBlock, viewMode]);
 
   const goToBlock = useCallback(
     (i: number) => {
       setActiveBlock(i);
       setViewMode("blocks");
-      scrollToBlock(i);
+      setMobilePane("result");
+      pendingBlockScrollRef.current = i;
       const pageIdx = blocks[i]?.page_idx ?? 0;
       setPdfPage(pageIdx + 1);
     },
-    [scrollToBlock, blocks],
+    [blocks],
   );
 
   const handleHover = useCallback(
@@ -234,6 +266,7 @@ export default function TaskDetail() {
   // ---- Edit handlers ----
 
   const startEditing = () => {
+    setMobilePane("result");
     setEditMd(task?.result_md || "");
     setEditBlocks(
       blocks.map((b) => ({ ...b, list_items: b.list_items ? [...b.list_items] : undefined })),
@@ -417,164 +450,321 @@ export default function TaskDetail() {
 
   const fileSrc = `${fileUrl(task.filename)}?v=${fileVersion}`;
 
-  return (
-    <div className="flex flex-col h-[calc(100vh-3.5rem)]">
-      {/* Compact top bar */}
-      <div className="flex items-center gap-3 px-4 py-2 border-b bg-background shrink-0">
-        <Link to="/history">
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground">
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+  const sourcePanel = (
+    <div className={cn("flex h-full flex-col", isDesktop && "border-r")}>
+      {isImage && (
+        <div className="flex shrink-0 flex-wrap items-center justify-center gap-1.5 border-b bg-muted/50 px-3 py-1.5">
+          <Tooltip>
+            <TooltipTrigger render={<span />}>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-9 text-muted-foreground md:size-7"
+                onClick={handleRotateImage}
+                disabled={rotating}
+                aria-label="Rotate image 90 degrees"
+              >
+                <RotateCw className="h-4 w-4" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Rotate 90° (preview)</TooltipContent>
+          </Tooltip>
 
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          <h2 className="text-sm font-semibold truncate">{task.original_name}</h2>
+          {imageRotation > 0 && (
+            <>
+              <Badge variant="outline" className="h-6 gap-1 text-[11px]">
+                {imageRotation}°
+              </Badge>
+              <Button
+                variant="default"
+                size="sm"
+                className="h-9 gap-1 px-2.5 text-xs md:h-7"
+                onClick={confirmRotateImage}
+                disabled={rotating}
+              >
+                {rotating ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle className="h-3.5 w-3.5" />
+                )}
+                Re-OCR
+              </Button>
+            </>
+          )}
+
+          <Separator orientation="vertical" className="mx-1 h-4" />
+          <Tooltip>
+            <TooltipTrigger render={<span />}>
+              <a
+                href={fileSrc}
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Download source image"
+                className={cn(
+                  buttonVariants({ variant: "ghost", size: "icon" }),
+                  "size-9 text-muted-foreground md:size-7",
+                )}
+              >
+                <Download className="h-4 w-4" />
+              </a>
+            </TooltipTrigger>
+            <TooltipContent>Download image</TooltipContent>
+          </Tooltip>
+        </div>
+      )}
+      <div className="relative flex-1 overflow-auto bg-muted/30">
+        {isImage ? (
+          <ImageOverlay
+            src={fileSrc}
+            blocks={blocks}
+            activeIndex={activeBlock}
+            onHover={handleHover}
+            onClick={goToBlock}
+            rotation={imageRotation}
+          />
+        ) : isPdf ? (
+          <PdfViewer
+            src={fileSrc}
+            blocks={blocks}
+            activeIndex={activeBlock}
+            onHover={handleHover}
+            onClick={goToBlock}
+            pageWidths={pageWidths}
+            pageHeights={pageHeights}
+            currentPage={pdfPage}
+            onPageChange={setPdfPage}
+            pageRotation={currentPageRotation}
+            totalRotatedPages={Object.values(pageRotations).filter((angle) => angle !== 0).length}
+            onRotate={handleRotatePdfPage}
+            onConfirmRotate={confirmRotatePdfPage}
+            rotating={rotating}
+            rotatingPageNums={rotatingPageNums}
+          />
+        ) : (
+          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+            <a
+              href={fileSrc}
+              target="_blank"
+              rel="noreferrer"
+              className="text-primary hover:underline"
+            >
+              Download file
+            </a>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  const resultPanel = (
+    <div ref={rightPanelRef} className="h-full overflow-auto">
+      <div
+        className={cn(
+          "mx-auto",
+          viewMode === "document"
+            ? "max-w-3xl px-4 py-4 sm:px-8 sm:py-6"
+            : "max-w-4xl px-3 py-3 sm:px-4",
+        )}
+      >
+        {viewMode === "document" ? (
+          <RenderedView
+            blocks={blocks}
+            resultMd={task.result_md}
+            editing={editing}
+            editMd={editMd}
+            onEditMdChange={setEditMd}
+            searchQuery={debouncedDocSearch || undefined}
+          />
+        ) : (
+          <BlockView
+            blocks={blocks}
+            activeBlock={activeBlock}
+            blockRefs={blockRefs}
+            onBlockHover={handleBlockHover}
+            editing={editing}
+            editBlocks={editBlocks}
+            onEditBlock={handleEditBlock}
+            searchQuery={debouncedDocSearch || undefined}
+          />
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex h-[calc(100dvh-6.5rem)] flex-col md:h-[calc(100dvh-3.5rem)]">
+      {/* Compact top bar */}
+      <div className="shrink-0 border-b bg-background px-3 py-2 xl:flex xl:items-center xl:gap-3 xl:px-4">
+        <div className="flex min-w-0 items-center gap-2 xl:flex-1">
+          <Link
+            to="/history"
+            aria-label="Back to tasks"
+            className={cn(
+              buttonVariants({ variant: "ghost", size: "icon" }),
+              "size-9 shrink-0 text-muted-foreground md:size-8",
+            )}
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </Link>
+          <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{task.original_name}</h2>
           <Badge
             variant={status.variant}
             className={cn(
               "shrink-0",
               task.status === "processing" && "border-warning text-warning",
-              task.status === "completed" && "border-success text-success bg-success/10",
+              task.status === "completed" && "border-success bg-success/10 text-success",
             )}
           >
             {status.label}
           </Badge>
-          <span className="text-xs text-muted-foreground shrink-0">{task.backend}</span>
+          <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
+            {task.backend}
+          </span>
           {blocks.length > 0 && (
-            <span className="text-xs text-muted-foreground shrink-0">{blocks.length} regions</span>
+            <span className="hidden shrink-0 text-xs text-muted-foreground lg:inline">
+              {blocks.length} regions
+            </span>
           )}
         </div>
 
-        <Separator orientation="vertical" className="h-5" />
+        <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5 xl:mt-0 xl:justify-end">
+          <Separator orientation="vertical" className="hidden h-5 md:block" />
 
-        {/* View mode toggle */}
-        <div className="flex items-center gap-0.5 bg-muted rounded-lg p-0.5">
-          <Button
-            variant={viewMode === "document" ? "default" : "ghost"}
-            size="sm"
-            className="h-7 px-2.5 gap-1.5 text-xs"
-            onClick={() => setViewMode("document")}
-          >
-            <FileText className="h-3.5 w-3.5" />
-            Document
-          </Button>
-          <Button
-            variant={viewMode === "blocks" ? "default" : "ghost"}
-            size="sm"
-            className="h-7 px-2.5 gap-1.5 text-xs"
-            onClick={() => setViewMode("blocks")}
-          >
-            <LayoutList className="h-3.5 w-3.5" />
-            Blocks
-          </Button>
-        </div>
-
-        <Separator orientation="vertical" className="h-5" />
-
-        {/* Edit / Save / Cancel */}
-        {task.status === "completed" && !editing && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 gap-1.5 text-xs"
-            onClick={startEditing}
-          >
-            <Pencil className="h-3.5 w-3.5" />
-            Edit
-          </Button>
-        )}
-        {editing && (
-          <>
+          <div className="flex items-center gap-0.5 rounded-lg bg-muted p-0.5">
             <Button
-              variant="default"
+              variant={viewMode === "document" ? "default" : "ghost"}
               size="sm"
-              className="h-7 gap-1.5 text-xs"
-              onClick={saveEdits}
-              disabled={saving}
+              className="h-9 gap-1.5 px-2.5 text-xs md:h-7"
+              onClick={() => {
+                setViewMode("document");
+                setMobilePane("result");
+              }}
+              aria-pressed={viewMode === "document"}
             >
-              {saving ? (
+              <FileText className="h-3.5 w-3.5" />
+              Document
+            </Button>
+            <Button
+              variant={viewMode === "blocks" ? "default" : "ghost"}
+              size="sm"
+              className="h-9 gap-1.5 px-2.5 text-xs md:h-7"
+              onClick={() => {
+                setViewMode("blocks");
+                setMobilePane("result");
+              }}
+              aria-pressed={viewMode === "blocks"}
+            >
+              <LayoutList className="h-3.5 w-3.5" />
+              Blocks
+            </Button>
+          </div>
+
+          <Separator orientation="vertical" className="hidden h-5 md:block" />
+
+          {task.status === "completed" && !editing && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9 gap-1.5 text-xs md:h-7"
+              onClick={startEditing}
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              Edit
+            </Button>
+          )}
+          {editing && (
+            <>
+              <Button
+                variant="default"
+                size="sm"
+                className="h-9 gap-1.5 text-xs md:h-7"
+                onClick={saveEdits}
+                disabled={saving}
+              >
+                {saving ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Save className="h-3.5 w-3.5" />
+                )}
+                Save
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-9 gap-1.5 text-xs md:h-7"
+                onClick={cancelEditing}
+              >
+                <X className="h-3.5 w-3.5" />
+                Cancel
+              </Button>
+            </>
+          )}
+
+          {task.status === "completed" && !editing && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9 gap-1.5 text-xs md:h-7"
+              onClick={() => setReprocessDialogOpen(true)}
+              disabled={rotating}
+            >
+              {rotating ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <Save className="h-3.5 w-3.5" />
+                <RefreshCw className="h-3.5 w-3.5" />
               )}
-              Save
+              Re-OCR
             </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 gap-1.5 text-xs"
-              onClick={cancelEditing}
-            >
-              <X className="h-3.5 w-3.5" />
-              Cancel
-            </Button>
-          </>
-        )}
-
-        {/* Re-OCR (full) */}
-        {task.status === "completed" && !editing && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 gap-1.5 text-xs"
-            onClick={() => setReprocessDialogOpen(true)}
-            disabled={rotating}
-          >
-            {rotating ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <RefreshCw className="h-3.5 w-3.5" />
-            )}
-            Re-OCR
-          </Button>
-        )}
-
-        {/* In-document search toggle */}
-        {task.status === "completed" && !editing && (
-          <Button
-            variant={docSearchOpen ? "default" : "ghost"}
-            size="icon"
-            className="h-8 w-8 text-muted-foreground"
-            onClick={() => {
-              setDocSearchOpen((v) => !v);
-              if (docSearchOpen) setDocSearch("");
-            }}
-          >
-            <Search className="h-4 w-4" />
-          </Button>
-        )}
-
-        {/* Toggle document panel */}
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-8 w-8 text-muted-foreground"
-          onClick={() => setDocPanelOpen(!docPanelOpen)}
-        >
-          {docPanelOpen ? (
-            <PanelLeftClose className="h-4 w-4" />
-          ) : (
-            <PanelLeft className="h-4 w-4" />
           )}
-        </Button>
 
-        {!editing && <CopyButton text={task.result_md || ""} label="Copy MD" />}
-        {!editing && task.result_md && (
-          <DownloadButton
-            content={task.result_md}
-            filename={`${basename(task.original_name)}.md`}
-            label="Download MD"
-            mimeType="text/markdown"
-          />
-        )}
-        {!editing && task.content_list && (
-          <DownloadButton
-            content={JSON.stringify(task.content_list, null, 2)}
-            filename={`${basename(task.original_name)}.json`}
-            label="Download JSON"
-            mimeType="application/json"
-          />
-        )}
+          {task.status === "completed" && !editing && (
+            <Button
+              variant={docSearchOpen ? "default" : "ghost"}
+              size="icon"
+              className="size-9 text-muted-foreground md:size-8"
+              onClick={() => {
+                setDocSearchOpen((open) => !open);
+                if (docSearchOpen) setDocSearch("");
+                else setMobilePane("result");
+              }}
+              aria-label="Search recognized document"
+            >
+              <Search className="h-4 w-4" />
+            </Button>
+          )}
+
+          <Button
+            variant="ghost"
+            size="icon"
+            className="hidden size-8 text-muted-foreground lg:inline-flex"
+            onClick={() => setDocPanelOpen(!docPanelOpen)}
+            aria-label={docPanelOpen ? "Hide source document" : "Show source document"}
+          >
+            {docPanelOpen ? (
+              <PanelLeftClose className="h-4 w-4" />
+            ) : (
+              <PanelLeft className="h-4 w-4" />
+            )}
+          </Button>
+
+          {!editing && <CopyButton text={task.result_md || ""} label="Copy MD" />}
+          {!editing && task.result_md && (
+            <DownloadButton
+              content={task.result_md}
+              filename={`${basename(task.original_name)}.md`}
+              label="Download MD"
+              mimeType="text/markdown"
+            />
+          )}
+          {!editing && task.content_list && (
+            <DownloadButton
+              content={JSON.stringify(task.content_list, null, 2)}
+              filename={`${basename(task.original_name)}.json`}
+              label="Download JSON"
+              mimeType="application/json"
+            />
+          )}
+        </div>
       </div>
 
       {/* In-document search bar */}
@@ -604,7 +794,7 @@ export default function TaskDetail() {
                 setDocSearch("");
               }
             }}
-            className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+            className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           />
           {debouncedDocSearch && (
             <span className="text-xs text-muted-foreground tabular-nums shrink-0">
@@ -618,6 +808,7 @@ export default function TaskDetail() {
             size="icon"
             className="h-6 w-6 shrink-0"
             disabled={searchMatchCount === 0}
+            aria-label="Previous search result"
             onClick={() =>
               setSearchMatchIndex((i) =>
                 searchMatchCount > 0 ? (i - 1 + searchMatchCount) % searchMatchCount : 0,
@@ -631,6 +822,7 @@ export default function TaskDetail() {
             size="icon"
             className="h-6 w-6 shrink-0"
             disabled={searchMatchCount === 0}
+            aria-label="Next search result"
             onClick={() =>
               setSearchMatchIndex((i) => (searchMatchCount > 0 ? (i + 1) % searchMatchCount : 0))
             }
@@ -645,6 +837,7 @@ export default function TaskDetail() {
               setDocSearchOpen(false);
               setDocSearch("");
             }}
+            aria-label="Close document search"
           >
             <X className="h-3.5 w-3.5" />
           </Button>
@@ -670,175 +863,213 @@ export default function TaskDetail() {
       {/* Main content area */}
       {task.status === "completed" && (
         <div className="flex-1 overflow-hidden">
-          {docPanelOpen ? (
-            <Allotment defaultSizes={[35, 65]}>
-              <Allotment.Pane minSize={200}>
-                <div className="flex flex-col h-full border-r">
-                  {/* Image toolbar */}
-                  {isImage && (
-                    <div className="flex items-center justify-center gap-1.5 py-1.5 px-3 bg-muted/50 border-b shrink-0">
-                      <Tooltip>
-                        <TooltipTrigger>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-7 w-7 text-muted-foreground"
-                            onClick={handleRotateImage}
-                            disabled={rotating}
-                          >
-                            <RotateCw className="h-4 w-4" />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>Rotate 90° (preview)</TooltipContent>
-                      </Tooltip>
-
-                      {imageRotation > 0 && (
-                        <>
-                          <Badge variant="outline" className="text-[11px] h-6 gap-1">
-                            {imageRotation}°
-                          </Badge>
-                          <Button
-                            variant="default"
-                            size="sm"
-                            className="h-7 px-2.5 gap-1 text-xs"
-                            onClick={confirmRotateImage}
-                            disabled={rotating}
-                          >
-                            {rotating ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <CheckCircle className="h-3.5 w-3.5" />
-                            )}
-                            Re-OCR
-                          </Button>
-                        </>
-                      )}
-
-                      <Separator orientation="vertical" className="h-4 mx-1" />
-                      <Tooltip>
-                        <TooltipTrigger>
-                          <a href={fileSrc} target="_blank" rel="noreferrer">
+          {isDesktop ? (
+            docPanelOpen ? (
+              <Allotment defaultSizes={[35, 65]}>
+                <Allotment.Pane minSize={200}>
+                  <div className="flex flex-col h-full border-r">
+                    {/* Image toolbar */}
+                    {isImage && (
+                      <div className="flex items-center justify-center gap-1.5 py-1.5 px-3 bg-muted/50 border-b shrink-0">
+                        <Tooltip>
+                          <TooltipTrigger render={<span />}>
                             <Button
                               variant="ghost"
                               size="icon"
                               className="h-7 w-7 text-muted-foreground"
+                              onClick={handleRotateImage}
+                              disabled={rotating}
+                              aria-label="Rotate image 90 degrees"
+                            >
+                              <RotateCw className="h-4 w-4" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>Rotate 90° (preview)</TooltipContent>
+                        </Tooltip>
+
+                        {imageRotation > 0 && (
+                          <>
+                            <Badge variant="outline" className="text-[11px] h-6 gap-1">
+                              {imageRotation}°
+                            </Badge>
+                            <Button
+                              variant="default"
+                              size="sm"
+                              className="h-7 px-2.5 gap-1 text-xs"
+                              onClick={confirmRotateImage}
+                              disabled={rotating}
+                            >
+                              {rotating ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <CheckCircle className="h-3.5 w-3.5" />
+                              )}
+                              Re-OCR
+                            </Button>
+                          </>
+                        )}
+
+                        <Separator orientation="vertical" className="h-4 mx-1" />
+                        <Tooltip>
+                          <TooltipTrigger render={<span />}>
+                            <a
+                              href={fileSrc}
+                              target="_blank"
+                              rel="noreferrer"
+                              aria-label="Download source image"
+                              className={cn(
+                                buttonVariants({ variant: "ghost", size: "icon" }),
+                                "size-7 text-muted-foreground",
+                              )}
                             >
                               <Download className="h-4 w-4" />
-                            </Button>
-                          </a>
-                        </TooltipTrigger>
-                        <TooltipContent>Download image</TooltipContent>
-                      </Tooltip>
-                    </div>
-                  )}
-                  <div className="flex-1 overflow-auto relative bg-muted/30">
-                    {isImage ? (
-                      <ImageOverlay
-                        src={fileSrc}
-                        blocks={blocks}
-                        activeIndex={activeBlock}
-                        onHover={handleHover}
-                        onClick={goToBlock}
-                        rotation={imageRotation}
-                      />
-                    ) : isPdf ? (
-                      <PdfViewer
-                        src={fileSrc}
-                        blocks={blocks}
-                        activeIndex={activeBlock}
-                        onHover={handleHover}
-                        onClick={goToBlock}
-                        pageWidths={pageWidths}
-                        pageHeights={pageHeights}
-                        currentPage={pdfPage}
-                        onPageChange={setPdfPage}
-                        pageRotation={currentPageRotation}
-                        totalRotatedPages={
-                          Object.values(pageRotations).filter((a) => a !== 0).length
-                        }
-                        onRotate={handleRotatePdfPage}
-                        onConfirmRotate={confirmRotatePdfPage}
-                        rotating={rotating}
-                        rotatingPageNums={rotatingPageNums}
-                      />
-                    ) : (
-                      <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
-                        <a
-                          href={fileSrc}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-primary hover:underline"
-                        >
-                          Download file
-                        </a>
+                            </a>
+                          </TooltipTrigger>
+                          <TooltipContent>Download image</TooltipContent>
+                        </Tooltip>
                       </div>
                     )}
+                    <div className="flex-1 overflow-auto relative bg-muted/30">
+                      {isImage ? (
+                        <ImageOverlay
+                          src={fileSrc}
+                          blocks={blocks}
+                          activeIndex={activeBlock}
+                          onHover={handleHover}
+                          onClick={goToBlock}
+                          rotation={imageRotation}
+                        />
+                      ) : isPdf ? (
+                        <PdfViewer
+                          src={fileSrc}
+                          blocks={blocks}
+                          activeIndex={activeBlock}
+                          onHover={handleHover}
+                          onClick={goToBlock}
+                          pageWidths={pageWidths}
+                          pageHeights={pageHeights}
+                          currentPage={pdfPage}
+                          onPageChange={setPdfPage}
+                          pageRotation={currentPageRotation}
+                          totalRotatedPages={
+                            Object.values(pageRotations).filter((a) => a !== 0).length
+                          }
+                          onRotate={handleRotatePdfPage}
+                          onConfirmRotate={confirmRotatePdfPage}
+                          rotating={rotating}
+                          rotatingPageNums={rotatingPageNums}
+                        />
+                      ) : (
+                        <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
+                          <a
+                            href={fileSrc}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-primary hover:underline"
+                          >
+                            Download file
+                          </a>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              </Allotment.Pane>
+                </Allotment.Pane>
 
-              <Allotment.Pane minSize={300}>
-                <div ref={rightPanelRef} className="h-full overflow-auto">
-                  <div
-                    className={cn(
-                      "mx-auto",
-                      viewMode === "document" ? "max-w-3xl px-8 py-6" : "max-w-4xl px-4 py-3",
-                    )}
-                  >
-                    {viewMode === "document" ? (
-                      <RenderedView
-                        blocks={blocks}
-                        resultMd={task.result_md}
-                        editing={editing}
-                        editMd={editMd}
-                        onEditMdChange={setEditMd}
-                        searchQuery={debouncedDocSearch || undefined}
-                      />
-                    ) : (
-                      <BlockView
-                        blocks={blocks}
-                        activeBlock={activeBlock}
-                        blockRefs={blockRefs}
-                        onBlockHover={handleBlockHover}
-                        editing={editing}
-                        editBlocks={editBlocks}
-                        onEditBlock={handleEditBlock}
-                        searchQuery={debouncedDocSearch || undefined}
-                      />
-                    )}
+                <Allotment.Pane minSize={300}>
+                  <div ref={rightPanelRef} className="h-full overflow-auto">
+                    <div
+                      className={cn(
+                        "mx-auto",
+                        viewMode === "document" ? "max-w-3xl px-8 py-6" : "max-w-4xl px-4 py-3",
+                      )}
+                    >
+                      {viewMode === "document" ? (
+                        <RenderedView
+                          blocks={blocks}
+                          resultMd={task.result_md}
+                          editing={editing}
+                          editMd={editMd}
+                          onEditMdChange={setEditMd}
+                          searchQuery={debouncedDocSearch || undefined}
+                        />
+                      ) : (
+                        <BlockView
+                          blocks={blocks}
+                          activeBlock={activeBlock}
+                          blockRefs={blockRefs}
+                          onBlockHover={handleBlockHover}
+                          editing={editing}
+                          editBlocks={editBlocks}
+                          onEditBlock={handleEditBlock}
+                          searchQuery={debouncedDocSearch || undefined}
+                        />
+                      )}
+                    </div>
                   </div>
+                </Allotment.Pane>
+              </Allotment>
+            ) : (
+              <div ref={rightPanelRef} className="h-full overflow-auto">
+                <div
+                  className={cn(
+                    "mx-auto",
+                    viewMode === "document" ? "max-w-3xl px-8 py-6" : "max-w-4xl px-4 py-3",
+                  )}
+                >
+                  {viewMode === "document" ? (
+                    <RenderedView
+                      blocks={blocks}
+                      resultMd={task.result_md}
+                      editing={editing}
+                      editMd={editMd}
+                      onEditMdChange={setEditMd}
+                      searchQuery={debouncedDocSearch || undefined}
+                    />
+                  ) : (
+                    <BlockView
+                      blocks={blocks}
+                      activeBlock={activeBlock}
+                      blockRefs={blockRefs}
+                      onBlockHover={handleBlockHover}
+                      editing={editing}
+                      editBlocks={editBlocks}
+                      onEditBlock={handleEditBlock}
+                      searchQuery={debouncedDocSearch || undefined}
+                    />
+                  )}
                 </div>
-              </Allotment.Pane>
-            </Allotment>
+              </div>
+            )
           ) : (
-            <div ref={rightPanelRef} className="h-full overflow-auto">
+            <div className="flex h-full min-h-0 min-w-0 flex-col">
               <div
-                className={cn(
-                  "mx-auto",
-                  viewMode === "document" ? "max-w-3xl px-8 py-6" : "max-w-4xl px-4 py-3",
-                )}
+                className="grid shrink-0 grid-cols-2 gap-1 border-b bg-muted/30 p-1.5"
+                role="tablist"
+                aria-label="Task detail pane"
               >
-                {viewMode === "document" ? (
-                  <RenderedView
-                    blocks={blocks}
-                    resultMd={task.result_md}
-                    editing={editing}
-                    editMd={editMd}
-                    onEditMdChange={setEditMd}
-                    searchQuery={debouncedDocSearch || undefined}
-                  />
-                ) : (
-                  <BlockView
-                    blocks={blocks}
-                    activeBlock={activeBlock}
-                    blockRefs={blockRefs}
-                    onBlockHover={handleBlockHover}
-                    editing={editing}
-                    editBlocks={editBlocks}
-                    onEditBlock={handleEditBlock}
-                    searchQuery={debouncedDocSearch || undefined}
-                  />
-                )}
+                <Button
+                  variant={mobilePane === "source" ? "secondary" : "ghost"}
+                  className="h-11 gap-2"
+                  role="tab"
+                  aria-selected={mobilePane === "source"}
+                  onClick={() => setMobilePane("source")}
+                >
+                  <PanelLeft className="size-4" />
+                  Source
+                </Button>
+                <Button
+                  variant={mobilePane === "result" ? "secondary" : "ghost"}
+                  className="h-11 gap-2"
+                  role="tab"
+                  aria-selected={mobilePane === "result"}
+                  onClick={() => setMobilePane("result")}
+                >
+                  <FileText className="size-4" />
+                  Result
+                </Button>
+              </div>
+              <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+                {mobilePane === "source" ? sourcePanel : resultPanel}
               </div>
             </div>
           )}

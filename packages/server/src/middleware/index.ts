@@ -1,10 +1,19 @@
 import type { AuthSession, AuthUser } from "../auth.ts";
 
+export type CredentialType = "session" | "apiKey";
+
 declare module "hono" {
   interface ContextVariableMap {
     user: AuthUser;
-    session: AuthSession;
+    session: AuthSession | undefined;
+    credential: CredentialType;
+    apiKeyId: string | undefined;
   }
 }
 
-export { authMiddleware } from "./auth.ts";
+export {
+  adminSessionMiddleware,
+  authMiddleware,
+  isAdminSession,
+  sessionMiddleware,
+} from "./auth.ts";

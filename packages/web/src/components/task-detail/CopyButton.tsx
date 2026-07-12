@@ -19,7 +19,7 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
           variant={copied ? "default" : "outline"}
           size="sm"
           className={cn(
-            "h-6 px-2 text-[11px] gap-1",
+            "h-9 gap-1 px-2 text-xs md:h-6 md:text-[11px]",
             copied && "bg-success text-success-foreground hover:bg-success/90",
           )}
           onClick={handleCopy}

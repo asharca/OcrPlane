@@ -1,7 +1,16 @@
-import Database from "bun:sqlite";
 import { betterAuth } from "better-auth";
+import { admin } from "better-auth/plugins";
+import db from "./db.ts";
 
-const db = new Database(process.env.DB_PATH || "./data/ocr.db");
+const secret = process.env.BETTER_AUTH_SECRET;
+if (process.env.NODE_ENV === "production" && !secret) {
+  throw new Error("BETTER_AUTH_SECRET is required in production");
+}
+
+const trustedOrigins = (process.env.CORS_ORIGIN || "http://localhost:5173")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 
 export const auth = betterAuth({
   database: db,
@@ -12,7 +21,9 @@ export const auth = betterAuth({
   advanced: {
     cookiePrefix: "better-auth",
   },
-  secret: process.env.BETTER_AUTH_SECRET || "test-secret-change-me-in-production",
+  plugins: [admin({ defaultRole: "user", adminRoles: ["admin"] })],
+  trustedOrigins,
+  secret: secret || "test-secret-change-me-in-production",
   baseURL: process.env.BETTER_AUTH_URL || "http://localhost:5173",
 });
 
@@ -22,3 +33,12 @@ await ctx.runMigrations();
 
 export type AuthUser = typeof auth.$Infer.Session.user;
 export type AuthSession = typeof auth.$Infer.Session.session;
+
+export function isAdminUser(user: AuthUser): boolean {
+  const role = "role" in user && typeof user.role === "string" ? user.role : "user";
+  return role.split(",").some((value) => value.trim() === "admin");
+}
+
+export function isBannedUser(user: AuthUser): boolean {
+  return "banned" in user && user.banned === true;
+}

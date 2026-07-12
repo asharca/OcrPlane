@@ -7,7 +7,10 @@ import type { stmt as StmtType } from "./db.ts";
 describe("Upload & Tasks API", () => {
   let app: Hono;
   let cookie: string;
+  let userId: string;
   let stmt: typeof StmtType;
+  const suiteId = crypto.randomUUID();
+  const userEmail = `tasks-user-${suiteId}@test.example`;
 
   beforeAll(async () => {
     const mod = await import("../index.ts");
@@ -18,13 +21,18 @@ describe("Upload & Tasks API", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        email: "tasks-user@test.example",
+        email: userEmail,
         password: "password123",
         name: "Tasks User",
       }),
     });
     const setCookie = res.headers.get("set-cookie") ?? "";
     cookie = setCookie.match(/better-auth\.session_token=([^;]+)/)?.[1] ?? "";
+    const sessionResponse = await app.request("/api/auth/get-session", {
+      headers: { Cookie: `better-auth.session_token=${cookie}` },
+    });
+    const session = (await sessionResponse.json()) as { user: { id: string } };
+    userId = session.user.id;
   });
 
   async function upload(name = "test.pdf", content = "pdf-content"): Promise<string> {
@@ -46,7 +54,7 @@ describe("Upload & Tasks API", () => {
       const res = await app.request("/api/auth/sign-in/email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: "tasks-user@test.example", password: "password123" }),
+        body: JSON.stringify({ email: userEmail, password: "password123" }),
       });
       expect(res.status).toBe(200);
       expect(res.headers.get("set-cookie")).toContain("better-auth.session_token");
@@ -56,7 +64,7 @@ describe("Upload & Tasks API", () => {
       const res = await app.request("/api/auth/sign-in/email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: "tasks-user@test.example", password: "wrong" }),
+        body: JSON.stringify({ email: userEmail, password: "wrong" }),
       });
       expect(res.status).toBeGreaterThanOrEqual(400);
     });
@@ -101,12 +109,27 @@ describe("Upload & Tasks API", () => {
 
     it("returns cached result for duplicate file content", async () => {
       const content = `unique-content-${Math.random()}`;
-      const firstId = await upload("original.pdf", content);
+      const hash = new Bun.CryptoHasher("sha256").update(content).digest("hex");
+      const taskId = crypto.randomUUID();
+      const { getSystemSettings } = await import("./settings.ts");
+      const settings = getSystemSettings();
 
-      // External OCR service unavailable in tests — manually mark the task completed
-      // so findByHash (which filters status='completed') can find it as a cache hit.
+      stmt.insert.run({
+        $id: taskId,
+        $filename: `${taskId}.pdf`,
+        $original_name: "original.pdf",
+        $status: "completed",
+        $source: "web",
+        $backend: settings.backend,
+        $lang: settings.lang,
+        $file_size: content.length,
+        $file_hash: hash,
+        $user_id: userId,
+        $config_version: settings.version,
+      });
+
       stmt.setResult.run({
-        $id: firstId,
+        $id: taskId,
         $result_md: "# Cached Result",
         $content_list: JSON.stringify([]),
         $pages: JSON.stringify([]),

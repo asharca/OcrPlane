@@ -1,8 +1,8 @@
 import Markdown from "react-markdown";
-import rehypeRaw from "rehype-raw";
 import remarkGfm from "remark-gfm";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
+import { sanitizeTableHtml } from "@/lib/sanitize";
 import { cn } from "@/lib/utils";
 import type { ContentBlock } from "../../api.ts";
 import { CopyButton } from "./CopyButton.tsx";
@@ -44,6 +44,7 @@ export function BlockView({
           key={i}
           ref={(el) => {
             if (el) blockRefs.current?.set(i, el);
+            else blockRefs.current?.delete(i);
           }}
           className={cn(
             "px-4 py-3 rounded-lg border transition-all",
@@ -113,7 +114,7 @@ export function BlockView({
                   <div
                     className="overflow-x-auto"
                     // biome-ignore lint/security/noDangerouslySetInnerHtml: server-provided sanitized table HTML
-                    dangerouslySetInnerHTML={{ __html: block.table_body }}
+                    dangerouslySetInnerHTML={{ __html: sanitizeTableHtml(block.table_body) }}
                   />
                 ) : block.type === "list" && block.list_items ? (
                   <ul className="list-disc pl-5 space-y-1">
@@ -129,9 +130,7 @@ export function BlockView({
                     <HighlightText text={block.text} query={searchQuery} />
                   </p>
                 ) : (
-                  <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>
-                    {block.text || ""}
-                  </Markdown>
+                  <Markdown remarkPlugins={[remarkGfm]}>{block.text || ""}</Markdown>
                 )}
               </div>
             )}
