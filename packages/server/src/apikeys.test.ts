@@ -16,6 +16,12 @@ interface ListedKey {
   key_prefix: string;
   created_at: string;
   last_used_at: string | null;
+  revoked_at: string | null;
+  task_count: number;
+  completed_tasks: number;
+  failed_tasks: number;
+  storage_bytes: number;
+  last_task_at: string | null;
 }
 
 describe("API Keys", () => {
@@ -64,8 +70,11 @@ describe("API Keys", () => {
     return response.json() as Promise<CreatedKey>;
   }
 
-  async function listKeys(cookie: string): Promise<ListedKey[]> {
-    const response = await app.request("/api/api-keys", {
+  async function listKeys(
+    cookie: string,
+    status: "active" | "revoked" | "all" = "active",
+  ): Promise<ListedKey[]> {
+    const response = await app.request(`/api/api-keys?status=${status}`, {
       headers: cookieHeader(cookie),
     });
     expect(response.status).toBe(200);
@@ -105,7 +114,7 @@ describe("API Keys", () => {
     expect(keys[0]).not.toHaveProperty("key");
     expect(keys[0]).not.toHaveProperty("key_hash");
     expect(keys[0]).not.toHaveProperty("user_id");
-    expect(keys[0]).not.toHaveProperty("revoked_at");
+    expect(keys[0]?.revoked_at).toBeNull();
   });
 
   it("supports creating an unnamed key", async () => {
@@ -173,6 +182,110 @@ describe("API Keys", () => {
       headers: { Authorization: "Bearer mk_invalid_key_value" },
     });
     expect(invalidResponse.status).toBe(401);
+  });
+
+  it("attributes fresh and cached tasks to the calling key and isolates keys", async () => {
+    const user = await registerUser();
+    const first = await createKeySuccessfully(user.cookie, "first-pipeline");
+    const second = await createKeySuccessfully(user.cookie, "second-pipeline");
+    const listed = await listKeys(user.cookie, "all");
+    const firstMeta = listed.find((key) => key.key_prefix === first.prefix);
+    const secondMeta = listed.find((key) => key.key_prefix === second.prefix);
+    if (!firstMeta || !secondMeta) throw new Error("Created keys were not listed");
+
+    const content = `per-key-cache-${crypto.randomUUID()}`;
+    const firstForm = new FormData();
+    firstForm.append("file", new File([content], "first.pdf", { type: "application/pdf" }));
+    const firstResponse = await app.request("/api/parse", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${first.key}` },
+      body: firstForm,
+    });
+    expect(firstResponse.status).toBe(200);
+    const firstTaskId = ((await firstResponse.json()) as { id: string }).id;
+
+    const { default: db } = await import("./db.ts");
+    db.prepare(
+      `UPDATE tasks
+       SET status = 'completed', result_md = '# Cached', content_list = '[]', pages = '[]'
+       WHERE id = ?`,
+    ).run(firstTaskId);
+
+    const secondForm = new FormData();
+    secondForm.append("file", new File([content], "second.pdf", { type: "application/pdf" }));
+    const secondResponse = await app.request("/api/parse", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${second.key}` },
+      body: secondForm,
+    });
+    expect(secondResponse.status).toBe(200);
+    const secondBody = (await secondResponse.json()) as { id: string; status: string };
+    expect(secondBody.status).toBe("completed");
+
+    const firstList = await app.request("/tasks", {
+      headers: { Authorization: `Bearer ${first.key}` },
+    });
+    const firstTasks = (await firstList.json()) as {
+      tasks: Array<{ id: string; api_key: { id: string } | null; owner_email?: string }>;
+    };
+    expect(firstTasks.tasks.map((task) => task.id)).toEqual([firstTaskId]);
+    expect(firstTasks.tasks[0]?.api_key?.id).toBe(firstMeta.id);
+    expect(firstTasks.tasks[0]).not.toHaveProperty("owner_email");
+
+    const secondList = await app.request(`/tasks?api_key_id=${secondMeta.id}`, {
+      headers: cookieHeader(user.cookie),
+    });
+    const secondTasks = (await secondList.json()) as {
+      tasks: Array<{ id: string; api_key: { id: string } | null }>;
+    };
+    expect(secondTasks.tasks.map((task) => task.id)).toEqual([secondBody.id]);
+    expect(secondTasks.tasks[0]?.api_key?.id).toBe(secondMeta.id);
+
+    const crossDetail = await app.request(`/tasks/${secondBody.id}`, {
+      headers: { Authorization: `Bearer ${first.key}` },
+    });
+    expect(crossDetail.status).toBe(404);
+    const crossPatch = await app.request(`/tasks/${secondBody.id}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${first.key}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ result_md: "cross-key update" }),
+    });
+    expect(crossPatch.status).toBe(404);
+    const secondDetail = (await (
+      await app.request(`/tasks/${secondBody.id}`, { headers: cookieHeader(user.cookie) })
+    ).json()) as { filename: string };
+    expect(
+      (
+        await app.request(`/files/${secondDetail.filename}`, {
+          headers: { Authorization: `Bearer ${first.key}` },
+        })
+      ).status,
+    ).toBe(404);
+
+    expect(
+      (
+        await app.request(`/api/api-keys/${firstMeta.id}`, {
+          method: "DELETE",
+          headers: cookieHeader(user.cookie),
+        })
+      ).status,
+    ).toBe(200);
+    const history = await listKeys(user.cookie, "all");
+    const revoked = history.find((key) => key.id === firstMeta.id);
+    expect(revoked?.revoked_at).toBeTruthy();
+    expect(revoked?.task_count).toBe(1);
+
+    const detail = await app.request(`/tasks/${firstTaskId}`, {
+      headers: cookieHeader(user.cookie),
+    });
+    const task = (await detail.json()) as {
+      api_key: { id: string; revoked_at: string | null } | null;
+    };
+    expect(task.api_key?.id).toBe(firstMeta.id);
+    expect(task.api_key?.revoked_at).toBeTruthy();
   });
 
   it("does not let an API key list, create, or revoke API keys", async () => {

@@ -11,6 +11,11 @@ const apiKeyListRoute = createRoute({
   path: "/api/api-keys",
   tags: ["API Keys"],
   summary: "List API keys",
+  request: {
+    query: z.object({
+      status: z.enum(["active", "revoked", "all"]).optional(),
+    }),
+  },
   responses: {
     200: {
       description: "List of API keys",
@@ -23,6 +28,12 @@ const apiKeyListRoute = createRoute({
               name: z.string().nullable(),
               created_at: z.string(),
               last_used_at: z.string().nullable(),
+              revoked_at: z.string().nullable(),
+              task_count: z.number(),
+              completed_tasks: z.number(),
+              failed_tasks: z.number(),
+              storage_bytes: z.number(),
+              last_task_at: z.string().nullable(),
             }),
           ),
         },
@@ -38,7 +49,8 @@ const apiKeyListRoute = createRoute({
 apiKeysApp.openapi(apiKeyListRoute, (c) => {
   const userId = getUserId(c);
   if (!userId) return c.json({ error: "Unauthorized" }, 401);
-  const keys = listApiKeys(userId);
+  const keys = listApiKeys(userId, c.req.valid("query").status ?? "active");
+  c.header("Cache-Control", "private, no-store");
   return c.json(keys, 200);
 });
 

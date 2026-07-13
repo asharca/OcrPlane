@@ -8,6 +8,7 @@ interface TestUser {
   id: string;
   cookie: string;
   key?: string;
+  keyId?: string;
 }
 
 describe("Tenant and file security boundaries", () => {
@@ -76,7 +77,13 @@ describe("Tenant and file security boundaries", () => {
         body: JSON.stringify({ name: `security-${user.id}` }),
       });
       expect(keyResponse.status).toBe(200);
-      user.key = ((await keyResponse.json()) as { key: string }).key;
+      const created = (await keyResponse.json()) as { key: string; prefix: string };
+      user.key = created.key;
+      user.keyId = (
+        db.prepare("SELECT id FROM api_keys WHERE key_prefix = ?").get(created.prefix) as {
+          id: string;
+        }
+      ).id;
     }
   });
 
@@ -162,9 +169,9 @@ describe("Tenant and file security boundaries", () => {
       `INSERT INTO tasks (
          id, filename, original_name, status, source, backend, lang,
          result_md, content_list, pages, created_at, completed_at,
-         file_size, file_hash, user_id
+         file_size, file_hash, user_id, api_key_id
        ) VALUES (?, ?, ?, 'completed', 'api', 'pipeline', 'ch', ?, ?, '[]',
-                 datetime('now'), datetime('now'), 12, ?, ?)`,
+                 datetime('now'), datetime('now'), 12, ?, ?, ?)`,
     ).run(
       taskId,
       filename,
@@ -173,6 +180,7 @@ describe("Tenant and file security boundaries", () => {
       JSON.stringify([{ type: "image", bbox: [0, 0, 1, 1], img_url: `/files/img/${imageName}` }]),
       crypto.randomUUID(),
       other.id,
+      other.keyId ?? "",
     );
 
     const fileResponse = await app.request(`/files/${filename}`, {

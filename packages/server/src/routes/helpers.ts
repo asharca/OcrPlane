@@ -119,10 +119,32 @@ export async function processTask(
   }
 }
 
-export function serializeTask(task: OcrTask) {
-  return {
-    ...task,
+export function serializeTask(task: OcrTask, includeOwner = false) {
+  const serialized = {
+    id: task.id,
+    filename: task.filename,
+    original_name: task.original_name,
+    status: task.status,
+    source: task.source,
+    backend: task.backend,
+    lang: task.lang,
+    result_md: task.result_md,
     content_list: task.content_list ? JSON.parse(task.content_list) : null,
     pages: task.pages ? JSON.parse(task.pages) : null,
+    progress: task.progress,
+    error: task.error,
+    created_at: task.created_at,
+    completed_at: task.completed_at,
+    file_size: task.file_size,
+    api_key:
+      task.api_key_id && task.api_key_prefix
+        ? {
+            id: task.api_key_id,
+            name: task.api_key_name ?? null,
+            key_prefix: task.api_key_prefix,
+            revoked_at: task.api_key_revoked_at ?? null,
+          }
+        : null,
   };
+  return includeOwner ? { ...serialized, owner_email: task.owner_email ?? null } : serialized;
 }

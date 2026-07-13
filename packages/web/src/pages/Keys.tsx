@@ -1,8 +1,21 @@
 import dayjs from "dayjs";
-import { BookOpen, Check, Copy, Eye, EyeOff, KeyRound, Plus, Terminal, Trash2 } from "lucide-react";
+import {
+  BookOpen,
+  Check,
+  Copy,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Plus,
+  Terminal,
+  Trash2,
+} from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { type ApiKey, createApiKey, listApiKeys, revokeApiKey } from "@/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Dialog,
@@ -40,7 +53,7 @@ export default function KeysPage() {
     setLoading(true);
     setError("");
     try {
-      setKeys(await listApiKeys());
+      setKeys(await listApiKeys(true));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load API keys");
     } finally {
@@ -62,6 +75,8 @@ export default function KeysPage() {
       '  -F "file=@document.pdf"',
     ].join("\n");
   }, [secret]);
+
+  const activeKeyCount = keys.filter((key) => !key.revoked_at).length;
 
   const copyText = async (value: string, target: Exclude<CopyTarget, null>) => {
     try {
@@ -152,7 +167,7 @@ export default function KeysPage() {
                 value={name}
                 onChange={(event) => setName(event.target.value)}
                 placeholder="e.g. document-worker"
-                maxLength={80}
+                maxLength={64}
                 autoComplete="off"
               />
             </div>
@@ -246,16 +261,16 @@ export default function KeysPage() {
         </section>
       )}
 
-      <section aria-labelledby="active-keys-heading" className="space-y-3">
+      <section aria-labelledby="credentials-heading" className="space-y-3">
         <div className="flex items-center justify-between gap-4">
           <div>
-            <h2 id="active-keys-heading" className="font-medium">
-              Active keys
+            <h2 id="credentials-heading" className="font-medium">
+              Credentials and usage
             </h2>
             <p className="text-sm text-muted-foreground">
               {loading
                 ? "Loading credentials"
-                : `${keys.length} active credential${keys.length === 1 ? "" : "s"}`}
+                : `${activeKeyCount} active, ${keys.length - activeKeyCount} revoked`}
             </p>
           </div>
           <Button variant="ghost" size="sm" onClick={() => void loadKeys()} disabled={loading}>
@@ -273,38 +288,62 @@ export default function KeysPage() {
           />
         ) : (
           <div className="overflow-hidden border">
-            <div className="hidden grid-cols-[minmax(0,1.3fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_3rem] gap-4 border-b bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground md:grid">
+            <div className="hidden grid-cols-[minmax(0,1.3fr)_7rem_10rem_minmax(8rem,1fr)_6rem] gap-4 border-b bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground lg:grid">
               <span>Credential</span>
-              <span>Created</span>
+              <span>Status</span>
+              <span>Requests</span>
               <span>Last used</span>
               <span className="sr-only">Actions</span>
             </div>
             {keys.map((key) => (
               <div
                 key={key.id}
-                className="grid gap-3 border-b px-4 py-3 last:border-b-0 md:grid-cols-[minmax(0,1.3fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_3rem] md:items-center md:gap-4"
+                className="grid gap-3 border-b px-4 py-3 last:border-b-0 lg:grid-cols-[minmax(0,1.3fr)_7rem_10rem_minmax(8rem,1fr)_6rem] lg:items-center lg:gap-4"
               >
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{key.name || "Unnamed key"}</p>
                   <code className="text-xs text-muted-foreground">{key.key_prefix}</code>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Created {formatTimestamp(key.created_at)}
+                  </p>
                 </div>
                 <div>
-                  <span className="text-xs text-muted-foreground md:hidden">Created </span>
-                  <span className="text-sm">{formatTimestamp(key.created_at)}</span>
+                  <span className="text-xs text-muted-foreground lg:hidden">Status </span>
+                  <Badge variant={key.revoked_at ? "secondary" : "outline"}>
+                    {key.revoked_at ? "Revoked" : "Active"}
+                  </Badge>
                 </div>
                 <div>
-                  <span className="text-xs text-muted-foreground md:hidden">Last used </span>
+                  <span className="text-xs text-muted-foreground lg:hidden">Requests </span>
+                  <span className="text-sm tabular-nums">{key.task_count}</span>
+                  <p className="text-xs text-muted-foreground">
+                    {key.completed_tasks} completed · {key.failed_tasks} failed
+                  </p>
+                </div>
+                <div>
+                  <span className="text-xs text-muted-foreground lg:hidden">Last used </span>
                   <span className="text-sm">{formatTimestamp(key.last_used_at)}</span>
                 </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-9 justify-self-end text-muted-foreground hover:text-destructive"
-                  aria-label={`Revoke ${key.name || key.key_prefix}`}
-                  onClick={() => setRevokeTarget(key)}
-                >
-                  <Trash2 />
-                </Button>
+                <div className="flex justify-self-end gap-1">
+                  <Link
+                    to={`/history?source=api&api_key_id=${encodeURIComponent(key.id)}`}
+                    className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "size-9")}
+                    aria-label={`View history for ${key.name || key.key_prefix}`}
+                  >
+                    <ExternalLink />
+                  </Link>
+                  {!key.revoked_at && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-9 text-muted-foreground hover:text-destructive"
+                      aria-label={`Revoke ${key.name || key.key_prefix}`}
+                      onClick={() => setRevokeTarget(key)}
+                    >
+                      <Trash2 />
+                    </Button>
+                  )}
+                </div>
               </div>
             ))}
           </div>

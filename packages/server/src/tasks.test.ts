@@ -125,6 +125,7 @@ describe("Upload & Tasks API", () => {
         $file_size: content.length,
         $file_hash: hash,
         $user_id: userId,
+        $api_key_id: null,
         $config_version: settings.version,
       });
 
@@ -301,6 +302,28 @@ describe("Upload & Tasks API", () => {
       // snippet key is present (may be null if FTS index not yet populated)
       expect(tasks[0]).toHaveProperty("snippet");
     });
+
+    it("treats FTS operators and quotes as literal search terms", async () => {
+      const searches = [
+        "OR",
+        "AND",
+        "NOT",
+        "NEAR",
+        '"unterminated',
+        "findme OR unique",
+        "NEAR(findme unique)",
+        "'quoted' (value) -minus +plus",
+      ];
+      for (const search of searches) {
+        const params = new URLSearchParams({ search });
+        const response = await app.request(`/tasks?${params}`, {
+          headers: { Cookie: `better-auth.session_token=${cookie}` },
+        });
+        expect(response.status).toBe(200);
+        const body = (await response.json()) as { tasks: unknown[] };
+        expect(Array.isArray(body.tasks)).toBe(true);
+      }
+    });
   });
 
   // ── GET /tasks/:id ────────────────────────────────────────────────────────
@@ -321,6 +344,10 @@ describe("Upload & Tasks API", () => {
       expect(task.id).toBe(id);
       expect(task.original_name).toBe("detail.pdf");
       expect(task.source).toBe("web");
+      expect(task).toHaveProperty("api_key", null);
+      expect(task).not.toHaveProperty("owner_email");
+      expect(task).not.toHaveProperty("file_hash");
+      expect(task).not.toHaveProperty("user_id");
     });
 
     it("returns 404 for non-existent task", async () => {

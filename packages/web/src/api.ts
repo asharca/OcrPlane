@@ -34,7 +34,13 @@ export interface OcrTask {
   completed_at: string | null;
   file_size: number;
   snippet?: string | null;
-  owner_email?: string;
+  owner_email?: string | null;
+  api_key: {
+    id: string;
+    name: string | null;
+    key_prefix: string;
+    revoked_at: string | null;
+  } | null;
 }
 
 export interface TaskListResponse {
@@ -83,15 +89,23 @@ export async function uploadFile(file: File): Promise<{ id: string }> {
   return expectJson(res);
 }
 
+export interface TaskFilters {
+  source?: "web" | "api";
+  status?: OcrTask["status"];
+  api_key_id?: string;
+  user_id?: string;
+  search?: string;
+}
+
 export async function getTasks(
   page = 1,
   limit = 20,
-  source?: string,
-  search?: string,
+  filters: TaskFilters = {},
 ): Promise<TaskListResponse> {
   const params = new URLSearchParams({ page: String(page), limit: String(limit) });
-  if (source) params.set("source", source);
-  if (search) params.set("search", search);
+  for (const [key, value] of Object.entries(filters)) {
+    if (value) params.set(key, value);
+  }
   const res = await apiFetch(`/tasks?${params}`);
   if (!res.ok) throw new Error(await res.text());
   return res.json();
@@ -158,10 +172,16 @@ export interface ApiKey {
   name: string | null;
   created_at: string;
   last_used_at: string | null;
+  revoked_at: string | null;
+  task_count: number;
+  completed_tasks: number;
+  failed_tasks: number;
+  storage_bytes: number;
+  last_task_at: string | null;
 }
 
-export async function listApiKeys(): Promise<ApiKey[]> {
-  const res = await apiFetch("/api/api-keys");
+export async function listApiKeys(includeRevoked = false): Promise<ApiKey[]> {
+  const res = await apiFetch(`/api/api-keys${includeRevoked ? "?status=all" : ""}`);
   return expectJson(res);
 }
 
@@ -204,10 +224,22 @@ export interface AdminUser {
   name: string | null;
   email: string;
   role: "user" | "admin";
+  banned: boolean;
   created_at: string;
   active_keys: number;
   task_count: number;
   last_task_at: string | null;
+}
+
+export interface AdminApiKey extends ApiKey {
+  owner_id: string;
+  owner_name: string | null;
+  owner_email: string;
+}
+
+export interface AdminApiKeysResponse {
+  keys: AdminApiKey[];
+  total: number;
 }
 
 export interface AdminUsersResponse {
@@ -242,4 +274,27 @@ export async function getAdminOverview(): Promise<AdminOverview> {
 export async function getAdminUsers(): Promise<AdminUsersResponse> {
   const res = await apiFetch("/api/admin/users");
   return expectJson(res);
+}
+
+export async function updateAdminUser(
+  id: string,
+  updates: { role?: "user" | "admin"; banned?: boolean },
+): Promise<AdminUser> {
+  const res = await apiFetch(`/api/admin/users/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(updates),
+  });
+  const result = await expectJson<{ user: AdminUser }>(res);
+  return result.user;
+}
+
+export async function getAdminApiKeys(): Promise<AdminApiKeysResponse> {
+  const res = await apiFetch("/api/admin/api-keys");
+  return expectJson(res);
+}
+
+export async function revokeAdminApiKey(id: string): Promise<void> {
+  const res = await apiFetch(`/api/admin/api-keys/${id}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(await errorMessage(res));
 }
