@@ -6,8 +6,8 @@
 
 - 📄 **多格式支持**：PDF、PNG、JPG、JPEG、TIFF、BMP、GIF
 - 🚀 **异步 & 同步接口**：支持提交任务后轮询结果，也支持直接同步等待
-- 👤 **用户工作台**：普通用户可通过 Web 上传识别、查看自己的识别记录，并管理 API Key
-- 🛡️ **管理员控制台**：统一维护 MineRU、识别策略、注册与 Key 配额，并查看运行概况
+- 👤 **用户工作台**：普通用户可通过 Web 上传识别、查看自己的识别记录，并按 API Key 查看调用量与历史
+- 🛡️ **管理员控制台**：统一管理用户角色与封禁状态、全站 API Key、识别任务、MineRU 配置、注册与 Key 配额
 - 🔁 **文件去重缓存**：相同文件（SHA-256 哈希）自动复用已有结果，无需重复解析
 - 📐 **公式 & 表格识别**：可开关的公式、表格结构化提取
 - 📝 **Markdown 输出**：结果以 Markdown 格式返回，图片内联为 Base64
@@ -46,7 +46,8 @@ bun run --cwd packages/web test
 | 测试文件 | 覆盖范围 |
 |----------|----------|
 | `auth.test.ts` | 注册、登录、会话隔离、多用户数据隔离 |
-| `apikeys.test.ts` | API Key 创建、撤销、鉴权、跨用户隔离 |
+| `apikeys.test.ts` | API Key 创建、撤销、鉴权、归属统计与 Key 级隔离 |
+| `admin-management.test.ts` | 管理员用户、全站 Key、角色、封禁与会话失效 |
 | `tasks.test.ts` | 上传、任务查询、去重缓存、下载、删除 |
 
 前端测试使用 **Vitest**，测试文件位于 `packages/web/src/**/*.test.tsx`。
@@ -146,14 +147,9 @@ POST /upload
 Content-Type: multipart/form-data
 
 file=<文件>
-backend=pipeline          # pipeline | vlm-auto-engine | hybrid-auto-engine
-lang=ch                   # ch | en | japan | korean | latin | arabic | cyrillic | devanagari
-parse_method=auto         # auto | ocr | txt
-formula_enable=true
-table_enable=true
 ```
 
-返回任务 ID，通过 `GET /tasks/{id}` 轮询结果。
+识别参数由管理员统一配置。返回任务 ID 后，可通过 `GET /tasks/{id}` 轮询结果。
 
 #### 提交解析任务（API 使用）
 
@@ -174,6 +170,7 @@ OCR 引擎参数由管理员统一配置，调用方不能逐请求覆盖 MineRU
 ```http
 POST /api/parse/sync
 Content-Type: multipart/form-data
+Authorization: Bearer mk_xxxxxxxxxxxxxxxx
 
 file=<文件>
 # 其余参数同 /api/parse
@@ -186,8 +183,11 @@ file=<文件>
 ```http
 GET /tasks/{id}           # 获取任务详情（含 Markdown 结果与内容块）
 GET /tasks?page=1&limit=20&source=api   # 分页列表
+GET /tasks?status=failed&api_key_id=<key-id>   # 按状态与 Key 筛选
 DELETE /tasks/{id}        # 删除任务及上传文件
 ```
+
+网页登录 Session 可查看当前账号下 Web 与所有 API Key 创建的任务；Bearer API Key 只能查看和操作由该 Key 创建的任务。管理员可在控制台按用户、Key、来源、状态和关键词组合筛选全站任务。已撤销 Key 不能继续鉴权，但其历史归属和用量统计会保留。
 
 #### 获取原始上传文件
 
@@ -206,6 +206,13 @@ GET /files/{filename}
   "id": "uuid",
   "status": "completed",
   "original_name": "document.pdf",
+  "source": "api",
+  "api_key": {
+    "id": "key-uuid",
+    "name": "production-imports",
+    "key_prefix": "mk_abcd123...",
+    "revoked_at": null
+  },
   "result_md": "# 标题\n\n正文内容...",
   "content_list": [
     {

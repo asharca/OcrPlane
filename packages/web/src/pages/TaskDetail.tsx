@@ -444,6 +444,12 @@ export default function TaskDetail() {
   const isImage = /\.(png|jpe?g|gif|bmp|tiff)$/i.test(task.filename);
   const isPdf = /\.pdf$/i.test(task.filename);
   const status = STATUS_CONFIG[task.status] || STATUS_CONFIG.pending;
+  const credentialLabel =
+    task.source === "web"
+      ? "Web upload"
+      : task.api_key
+        ? `${task.api_key.name || "Unnamed key"} · ${task.api_key.key_prefix}${task.api_key.revoked_at ? " · revoked" : ""}`
+        : "Legacy API";
 
   const pageWidths = task.pages?.map((p) => p.width);
   const pageHeights = task.pages?.map((p) => p.height);
@@ -606,7 +612,13 @@ export default function TaskDetail() {
           >
             <ArrowLeft className="h-4 w-4" />
           </Link>
-          <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{task.original_name}</h2>
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-sm font-semibold">{task.original_name}</h2>
+            <p className="truncate text-xs text-muted-foreground">
+              {task.owner_email && <>{task.owner_email} · </>}
+              {credentialLabel}
+            </p>
+          </div>
           <Badge
             variant={status.variant}
             className={cn(

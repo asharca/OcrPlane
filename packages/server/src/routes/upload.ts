@@ -88,6 +88,7 @@ uploadApp.openapi(uploadRoute, async (c) => {
       $content_list: existing.content_list,
       $pages: existing.pages,
       $user_id: userId,
+      $api_key_id: null,
       $config_version: settings.version,
     });
     return c.json(
@@ -109,6 +110,7 @@ uploadApp.openapi(uploadRoute, async (c) => {
     $file_size: buf.byteLength,
     $file_hash: hash,
     $user_id: userId,
+    $api_key_id: null,
     $config_version: settings.version,
   });
 
@@ -164,6 +166,7 @@ uploadApp.openapi(parseAsyncRoute, async (c) => {
   if (!(file instanceof File)) return c.json({ error: "No file uploaded" }, 400);
 
   const userId = c.get("user").id;
+  const apiKeyId = c.get("apiKeyId") ?? null;
 
   let buf: ArrayBuffer, hash: string, ext: string;
   try {
@@ -191,6 +194,7 @@ uploadApp.openapi(parseAsyncRoute, async (c) => {
       $content_list: existing.content_list,
       $pages: existing.pages,
       $user_id: userId,
+      $api_key_id: apiKeyId,
       $config_version: settings.version,
     });
     return c.json(
@@ -212,6 +216,7 @@ uploadApp.openapi(parseAsyncRoute, async (c) => {
     $file_size: buf.byteLength,
     $file_hash: hash,
     $user_id: userId,
+    $api_key_id: apiKeyId,
     $config_version: settings.version,
   });
 
@@ -277,6 +282,7 @@ uploadApp.openapi(parseSyncRoute, async (c) => {
   if (!(file instanceof File)) return c.json({ error: "No file uploaded" }, 400);
 
   const userId = c.get("user").id;
+  const apiKeyId = c.get("apiKeyId") ?? null;
 
   let buf: ArrayBuffer, hash: string, ext: string;
   try {
@@ -304,6 +310,7 @@ uploadApp.openapi(parseSyncRoute, async (c) => {
       $content_list: existing.content_list,
       $pages: existing.pages,
       $user_id: userId,
+      $api_key_id: apiKeyId,
       $config_version: settings.version,
     });
     return c.json(
@@ -331,6 +338,7 @@ uploadApp.openapi(parseSyncRoute, async (c) => {
     $file_size: buf.byteLength,
     $file_hash: hash,
     $user_id: userId,
+    $api_key_id: apiKeyId,
     $config_version: settings.version,
   });
 

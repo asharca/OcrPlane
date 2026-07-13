@@ -25,6 +25,9 @@ app.use("*", cors({ origin: allowedOrigins, credentials: true }));
 // Public routes (no auth required)
 app.get("/api/health", (c) => c.json({ status: "ok" }));
 app.all("/api/auth/*", (c) => {
+  if (c.req.path === "/api/auth/admin" || c.req.path.startsWith("/api/auth/admin/")) {
+    return c.json({ error: "Not found" }, 404);
+  }
   if (
     c.req.method === "POST" &&
     c.req.path === "/api/auth/sign-up/email" &&

@@ -174,7 +174,16 @@ describe("Auth & Data Isolation", () => {
     expect(keyRes.status).toBe(200);
     const { key } = (await keyRes.json()) as { key: string };
 
-    // Use API key to access tasks
+    const form = new FormData();
+    form.append("file", new File(["key-owned"], "key-owned.pdf", { type: "application/pdf" }));
+    const createRes = await app.request("/api/parse", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}` },
+      body: form,
+    });
+    expect(createRes.status).toBe(200);
+
+    // A key sees only tasks created with that key, not all tasks owned by its user.
     const listRes = await app.request("/tasks", {
       headers: { Authorization: `Bearer ${key}` },
     });

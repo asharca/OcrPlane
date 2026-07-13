@@ -31,6 +31,15 @@ export const PageSizeSchema = z
   })
   .openapi("PageSize");
 
+export const TaskApiKeySchema = z
+  .object({
+    id: z.string(),
+    name: z.string().nullable(),
+    key_prefix: z.string(),
+    revoked_at: z.string().nullable(),
+  })
+  .openapi("TaskApiKey");
+
 export const TaskSchema = z
   .object({
     id: z.string().uuid(),
@@ -48,9 +57,8 @@ export const TaskSchema = z
     created_at: z.string(),
     completed_at: z.string().nullable(),
     file_size: z.number(),
-    user_id: z.string().nullable().optional(),
-    config_version: z.number().int().optional(),
     owner_email: z.string().email().nullable().optional(),
+    api_key: TaskApiKeySchema.nullable(),
   })
   .openapi("Task");
 
@@ -70,6 +78,7 @@ export const TaskSummarySchema = z
     file_size: z.number(),
     snippet: z.string().nullable().optional(),
     owner_email: z.string().email().nullable().optional(),
+    api_key: TaskApiKeySchema.nullable(),
   })
   .openapi("TaskSummary");
 

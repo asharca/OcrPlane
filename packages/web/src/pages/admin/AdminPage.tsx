@@ -1,11 +1,12 @@
-import { Activity, Settings2, Users } from "lucide-react";
+import { Activity, KeyRound, Settings2, Users } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { AdminKeysPanel } from "./AdminKeysPanel";
 import { OverviewPanel } from "./OverviewPanel";
 import { SettingsPanel } from "./SettingsPanel";
 import { UsersPanel } from "./UsersPanel";
 
-const ADMIN_TABS = ["overview", "settings", "users"] as const;
+const ADMIN_TABS = ["overview", "users", "keys", "settings"] as const;
 type AdminTab = (typeof ADMIN_TABS)[number];
 
 function isAdminTab(value: string | null): value is AdminTab {
@@ -33,31 +34,39 @@ export default function AdminPage() {
       </header>
 
       <Tabs value={activeTab} onValueChange={changeTab}>
-        <div className="overflow-x-auto border-b">
+        <div className="overflow-x-auto overflow-y-hidden border-b">
           <TabsList variant="line" className="h-10 min-w-max gap-4 sm:gap-5">
             <TabsTrigger value="overview" className="h-9 px-0">
               <Activity />
               Overview
             </TabsTrigger>
-            <TabsTrigger value="settings" className="h-9 px-0" aria-label="System configuration">
-              <Settings2 />
-              <span className="sm:hidden">Config</span>
-              <span className="hidden sm:inline">System configuration</span>
-            </TabsTrigger>
             <TabsTrigger value="users" className="h-9 px-0">
               <Users />
               Users
+            </TabsTrigger>
+            <TabsTrigger value="keys" className="h-9 px-0" aria-label="API keys">
+              <KeyRound />
+              <span className="sm:hidden">Keys</span>
+              <span className="hidden sm:inline">API keys</span>
+            </TabsTrigger>
+            <TabsTrigger value="settings" className="h-9 px-0" aria-label="System configuration">
+              <Settings2 />
+              <span className="sm:hidden">Config</span>
+              <span className="hidden sm:inline">Configuration</span>
             </TabsTrigger>
           </TabsList>
         </div>
         <TabsContent value="overview" className="pt-4">
           <OverviewPanel />
         </TabsContent>
-        <TabsContent value="settings" className="pt-4">
-          <SettingsPanel />
-        </TabsContent>
         <TabsContent value="users" className="pt-4">
           <UsersPanel />
+        </TabsContent>
+        <TabsContent value="keys" className="pt-4">
+          <AdminKeysPanel />
+        </TabsContent>
+        <TabsContent value="settings" className="pt-4">
+          <SettingsPanel />
         </TabsContent>
       </Tabs>
     </div>

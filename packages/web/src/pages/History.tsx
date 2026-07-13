@@ -1,13 +1,33 @@
 import dayjs from "dayjs";
 import { AlertCircle, ChevronLeft, ChevronRight, Inbox, Search, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import {
+  type AdminApiKey,
+  type ApiKey,
+  batchDeleteTasks,
+  deleteTask,
+  getAdminApiKeys,
+  getAdminUsers,
+  getTasks,
+  listApiKeys,
+  type OcrTask,
+  type TaskFilters,
+  type TaskListResponse,
+} from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { LoadingSkeleton } from "@/components/ui/loading-skeleton";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -18,7 +38,6 @@ import {
 } from "@/components/ui/table";
 import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
-import { batchDeleteTasks, deleteTask, getTasks, type TaskListResponse } from "../api.ts";
 
 const STATUS_MAP: Record<
   string,
@@ -30,17 +49,19 @@ const STATUS_MAP: Record<
   failed: { label: "Failed", variant: "destructive" },
 };
 
+const SOURCES = [
+  { value: "", label: "All" },
+  { value: "web", label: "Web" },
+  { value: "api", label: "API" },
+] as const;
+
+const TASK_STATUSES = ["pending", "processing", "completed", "failed"] as const;
+
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
-
-const FILTERS = [
-  { value: "", label: "All" },
-  { value: "web", label: "Web" },
-  { value: "api", label: "API" },
-];
 
 function HighlightText({ text, query }: { text: string; query: string }) {
   if (!query || !text) return <>{text}</>;
@@ -48,11 +69,11 @@ function HighlightText({ text, query }: { text: string; query: string }) {
   const parts = text.split(new RegExp(`(${escaped})`, "gi"));
   return (
     <>
-      {parts.map((part, i) =>
-        i % 2 === 1 ? (
+      {parts.map((part, index) =>
+        index % 2 === 1 ? (
           <mark
             // biome-ignore lint/suspicious/noArrayIndexKey: parts are derived from a stable regex split
-            key={i}
+            key={index}
             className="search-highlight"
           >
             {part}
@@ -68,70 +89,162 @@ function HighlightText({ text, query }: { text: string; query: string }) {
 function useDebounce<T>(value: T, delay: number): T {
   const [debounced, setDebounced] = useState(value);
   useEffect(() => {
-    const t = setTimeout(() => setDebounced(value), delay);
-    return () => clearTimeout(t);
-  }, [value, delay]);
+    const timeout = window.setTimeout(() => setDebounced(value), delay);
+    return () => window.clearTimeout(timeout);
+  }, [delay, value]);
   return debounced;
+}
+
+function Credential({ task, compact = false }: { task: OcrTask; compact?: boolean }) {
+  if (task.source === "web") {
+    return <span className={cn(compact && "text-xs text-muted-foreground")}>Web upload</span>;
+  }
+  if (!task.api_key) {
+    return <span className={cn("text-muted-foreground", compact && "text-xs")}>Legacy API</span>;
+  }
+  return (
+    <div className="min-w-0">
+      <p className={cn("truncate", compact ? "text-xs text-muted-foreground" : "text-sm")}>
+        {task.api_key.name || "Unnamed key"}
+        {task.api_key.revoked_at && " (revoked)"}
+      </p>
+      {!compact && <code className="text-xs text-muted-foreground">{task.api_key.key_prefix}</code>}
+    </div>
+  );
+}
+
+function isTaskStatus(value: string): value is OcrTask["status"] {
+  return TASK_STATUSES.includes(value as OcrTask["status"]);
 }
 
 export default function HistoryPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
+  const [searchParams, setSearchParams] = useSearchParams();
   const [data, setData] = useState<TaskListResponse | null>(null);
-  const [page, setPage] = useState(1);
-  const [source, setSource] = useState("");
   const [loading, setLoading] = useState(true);
-  const [searchInput, setSearchInput] = useState("");
+  const [searchInput, setSearchInput] = useState(() => searchParams.get("search") || "");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [error, setError] = useState("");
+  const [keys, setKeys] = useState<Array<ApiKey | AdminApiKey>>([]);
+  const [users, setUsers] = useState<Array<{ id: string; name: string | null; email: string }>>([]);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  const search = useDebounce(searchInput, 350);
+  const source =
+    searchParams.get("source") === "web" || searchParams.get("source") === "api"
+      ? (searchParams.get("source") as "web" | "api")
+      : "";
+  const rawStatus = searchParams.get("status") || "";
+  const status = isTaskStatus(rawStatus) ? rawStatus : "";
+  const apiKeyId = searchParams.get("api_key_id") || "";
+  const userId = isAdmin ? searchParams.get("user_id") || "" : "";
+  const page = Math.max(1, Number(searchParams.get("page")) || 1);
+  const search = useDebounce(searchInput, 350).trim();
 
-  // Load data whenever page/source/search changes
+  const setFilter = useCallback(
+    (key: string, value: string) => {
+      const next = new URLSearchParams(searchParams);
+      if (value) next.set(key, value);
+      else next.delete(key);
+      next.delete("page");
+      if (key === "source" && value === "web") next.delete("api_key_id");
+      if (key === "user_id") next.delete("api_key_id");
+      setSearchParams(next, { replace: true });
+      setSelected(new Set());
+    },
+    [searchParams, setSearchParams],
+  );
+
+  const setPage = (nextPage: number) => {
+    const next = new URLSearchParams(searchParams);
+    if (nextPage <= 1) next.delete("page");
+    else next.set("page", String(nextPage));
+    setSearchParams(next, { replace: true });
+    setSelected(new Set());
+  };
+
+  useEffect(() => {
+    const current = searchParams.get("search") || "";
+    if (current === search) return;
+    const next = new URLSearchParams(searchParams);
+    if (search) next.set("search", search);
+    else next.delete("search");
+    next.delete("page");
+    setSearchParams(next, { replace: true });
+    setSelected(new Set());
+  }, [search, searchParams, setSearchParams]);
+
   useEffect(() => {
     let cancelled = false;
-    const doLoad = async () => {
-      setLoading(true);
-      setError("");
+    const loadOptions = async () => {
       try {
-        const res = await getTasks(page, 20, source || undefined, search || undefined);
-        if (!cancelled) setData(res);
+        if (isAdmin) {
+          const [userResult, keyResult] = await Promise.all([getAdminUsers(), getAdminApiKeys()]);
+          if (!cancelled) {
+            setUsers(userResult.users);
+            setKeys(keyResult.keys);
+          }
+        } else {
+          const ownKeys = await listApiKeys(true);
+          if (!cancelled) setKeys(ownKeys);
+        }
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load");
-      } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load history filters");
+        }
       }
     };
-    doLoad();
+    void loadOptions();
     return () => {
       cancelled = true;
     };
-  }, [page, source, search]);
+  }, [isAdmin]);
 
-  // Reset to page 1 and clear selection when search/source changes
-  // biome-ignore lint/correctness/useExhaustiveDependencies: search/source are intentional triggers
+  const filters = useMemo<TaskFilters>(
+    () => ({
+      source: source || undefined,
+      status: status || undefined,
+      api_key_id: apiKeyId || undefined,
+      user_id: userId || undefined,
+      search: search || undefined,
+    }),
+    [apiKeyId, search, source, status, userId],
+  );
+
+  const loadTasks = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      setData(await getTasks(page, 20, filters));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load tasks");
+    } finally {
+      setLoading(false);
+    }
+  }, [filters, page]);
+
   useEffect(() => {
-    setPage(1);
-    setSelected(new Set());
-  }, [search, source]);
+    void loadTasks();
+  }, [loadTasks]);
+
+  const availableKeys = useMemo(() => {
+    if (!isAdmin || !userId) return keys;
+    return keys.filter((key) => "owner_id" in key && key.owner_id === userId);
+  }, [isAdmin, keys, userId]);
 
   const handleDelete = async (id: string) => {
     if (!confirm("Delete this record?")) return;
     try {
       await deleteTask(id);
-      setSelected((prev) => {
-        const next = new Set(prev);
+      setSelected((current) => {
+        const next = new Set(current);
         next.delete(id);
         return next;
       });
-      // Refresh current page
-      const res = await getTasks(page, 20, source || undefined, search || undefined);
-      setData(res);
-      if (res.tasks.length === 0 && page > 1) {
-        setPage(page - 1);
-      }
+      const refreshed = await getTasks(page, 20, filters);
+      setData(refreshed);
+      if (refreshed.tasks.length === 0 && page > 1) setPage(page - 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Delete failed");
     }
@@ -144,12 +257,9 @@ export default function HistoryPage() {
     try {
       await batchDeleteTasks([...selected]);
       setSelected(new Set());
-      // Refresh and handle empty page
-      const res = await getTasks(page, 20, source || undefined, search || undefined);
-      setData(res);
-      if (res.tasks.length === 0 && page > 1) {
-        setPage(page - 1);
-      }
+      const refreshed = await getTasks(page, 20, filters);
+      setData(refreshed);
+      if (refreshed.tasks.length === 0 && page > 1) setPage(page - 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Delete failed");
     } finally {
@@ -158,129 +268,207 @@ export default function HistoryPage() {
   };
 
   const tasks = data?.tasks ?? [];
-  const allIds = tasks.map((t) => t.id);
+  const allIds = tasks.map((task) => task.id);
   const allChecked = allIds.length > 0 && allIds.every((id) => selected.has(id));
   const someChecked = allIds.some((id) => selected.has(id)) && !allChecked;
 
   const toggleAll = () => {
-    if (allChecked) {
-      // All checked -> deselect all on this page
-      setSelected((prev) => {
-        const next = new Set(prev);
+    setSelected((current) => {
+      const next = new Set(current);
+      if (allChecked) {
         allIds.forEach((id) => {
           next.delete(id);
         });
-        return next;
-      });
-    } else {
-      // None or some checked -> select all on this page
-      setSelected((prev) => new Set([...prev, ...allIds]));
-    }
+      } else {
+        allIds.forEach((id) => {
+          next.add(id);
+        });
+      }
+      return next;
+    });
   };
 
   const toggleOne = (id: string) => {
-    setSelected((prev) => {
-      const next = new Set(prev);
+    setSelected((current) => {
+      const next = new Set(current);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
   };
 
-  const clearError = () => setError("");
-
   return (
     <div>
-      {/* Header */}
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="mb-1 text-xs font-semibold uppercase text-muted-foreground">
             {isAdmin ? "Operations" : "Recognition"}
           </p>
           <h1 className="text-2xl font-semibold">Tasks</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
+          <p className="mt-0.5 text-sm text-muted-foreground">
             {isAdmin
-              ? "Review OCR work across all users and access channels."
-              : "Review your web uploads and API recognition history."}
+              ? "Review OCR work by account, credential, and status."
+              : "Review your web uploads and per-key API activity."}
           </p>
         </div>
-        <div className="flex flex-wrap gap-1">
-          {FILTERS.map((f) => (
+        <fieldset className="flex flex-wrap gap-1">
+          <legend className="sr-only">Filter tasks by channel</legend>
+          {SOURCES.map((item) => (
             <Button
-              key={f.value}
-              variant={source === f.value ? "default" : "outline"}
+              key={item.value}
+              variant={source === item.value ? "default" : "outline"}
               size="sm"
-              onClick={() => {
-                setSource(f.value);
-                setPage(1);
-              }}
+              aria-pressed={source === item.value}
+              onClick={() => setFilter("source", item.value)}
             >
-              {f.label}
+              {item.label}
             </Button>
           ))}
-        </div>
+        </fieldset>
       </div>
 
-      {/* Search bar */}
-      <div className="relative mb-4">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
-        <Input
-          ref={searchRef}
-          placeholder="Search by filename…"
-          value={searchInput}
-          onChange={(e) => setSearchInput(e.target.value)}
-          className="pl-9 pr-9"
-        />
-        {searchInput && (
-          <button
-            type="button"
-            aria-label="Clear task search"
-            onClick={() => setSearchInput("")}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-          >
-            <X className="h-4 w-4" />
-          </button>
+      <div
+        className={cn(
+          "mb-4 grid gap-2 md:grid-cols-2",
+          isAdmin
+            ? "xl:grid-cols-[minmax(16rem,1fr)_minmax(11rem,14rem)_minmax(12rem,16rem)_minmax(10rem,13rem)]"
+            : "xl:grid-cols-[minmax(16rem,1fr)_minmax(12rem,16rem)_minmax(10rem,13rem)]",
         )}
+      >
+        <div className="relative min-w-0">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            ref={searchRef}
+            type="search"
+            aria-label="Search tasks"
+            placeholder="Search filename or recognized text"
+            value={searchInput}
+            onChange={(event) => setSearchInput(event.target.value)}
+            className="h-9 pl-9 pr-9"
+          />
+          {searchInput && (
+            <button
+              type="button"
+              aria-label="Clear task search"
+              onClick={() => setSearchInput("")}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <X className="size-4" />
+            </button>
+          )}
+        </div>
+
+        {isAdmin && (
+          <Select
+            value={userId || "all"}
+            onValueChange={(value) => setFilter("user_id", value === "all" ? "" : value || "")}
+          >
+            <SelectTrigger className="h-9 w-full" aria-label="Filter tasks by user">
+              <SelectValue>
+                {userId
+                  ? users.find((account) => account.id === userId)?.name ||
+                    users.find((account) => account.id === userId)?.email ||
+                    "Selected user"
+                  : "All users"}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All users</SelectItem>
+              {users.map((account) => (
+                <SelectItem key={account.id} value={account.id}>
+                  {account.name || account.email}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+
+        <Select
+          value={apiKeyId || "all"}
+          disabled={source === "web"}
+          onValueChange={(value) => {
+            const nextValue = value === "all" ? "" : value || "";
+            const next = new URLSearchParams(searchParams);
+            if (nextValue) {
+              next.set("api_key_id", nextValue);
+              next.set("source", "api");
+            } else {
+              next.delete("api_key_id");
+            }
+            next.delete("page");
+            setSearchParams(next, { replace: true });
+            setSelected(new Set());
+          }}
+        >
+          <SelectTrigger className="h-9 w-full" aria-label="Filter tasks by API key">
+            <SelectValue>
+              {apiKeyId === "none"
+                ? "Legacy API / no key"
+                : availableKeys.find((key) => key.id === apiKeyId)?.name ||
+                  availableKeys.find((key) => key.id === apiKeyId)?.key_prefix ||
+                  "All API keys"}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All API keys</SelectItem>
+            <SelectItem value="none">Legacy API / no key</SelectItem>
+            {availableKeys.map((key) => (
+              <SelectItem key={key.id} value={key.id}>
+                {key.name || "Unnamed key"} · {key.key_prefix}
+                {isAdmin && "owner_email" in key ? ` · ${key.owner_email}` : ""}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Select
+          value={status || "all"}
+          onValueChange={(value) => setFilter("status", value === "all" ? "" : value || "")}
+        >
+          <SelectTrigger className="h-9 w-full" aria-label="Filter tasks by status">
+            <SelectValue>{status ? STATUS_MAP[status].label : "All statuses"}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All statuses</SelectItem>
+            {TASK_STATUSES.map((value) => (
+              <SelectItem key={value} value={value}>
+                {STATUS_MAP[value].label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
 
-      {/* Error banner */}
       {error && (
-        <div className="flex items-center gap-2 mb-4 px-4 py-2.5 rounded-lg border border-destructive/30 bg-destructive/5 text-sm text-destructive">
-          <AlertCircle className="h-4 w-4 shrink-0" />
+        <div className="mb-4 flex items-center gap-2 border border-destructive/30 bg-destructive/5 px-4 py-2.5 text-sm text-destructive">
+          <AlertCircle className="size-4 shrink-0" />
           <span className="flex-1">{error}</span>
           <Button
             variant="ghost"
             size="sm"
-            className="h-6 px-2 text-destructive"
-            onClick={clearError}
+            className="text-destructive"
+            onClick={() => setError("")}
           >
             Dismiss
           </Button>
         </div>
       )}
 
-      {/* Bulk action bar */}
       {selected.size > 0 && (
-        <div className="mb-3 flex items-center gap-3 rounded-lg border bg-muted/60 px-4 py-2.5">
+        <div className="mb-3 flex items-center gap-3 border bg-muted/60 px-4 py-2.5">
           <span className="text-sm font-medium">{selected.size} selected</span>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-muted-foreground"
-            onClick={() => setSelected(new Set())}
-          >
+          <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())}>
             Clear
           </Button>
           <div className="flex-1" />
           <Button
             variant="destructive"
             size="sm"
-            disabled={bulkDeleting}
-            onClick={handleBulkDelete}
-            className="gap-1.5"
+            loading={bulkDeleting}
+            onClick={() => void handleBulkDelete()}
           >
-            <Trash2 className="h-3.5 w-3.5" />
-            {bulkDeleting ? "Deleting…" : `Delete ${selected.size}`}
+            {!bulkDeleting && <Trash2 />}
+            Delete {selected.size}
           </Button>
         </div>
       )}
@@ -290,9 +478,15 @@ export default function HistoryPage() {
       ) : !data || tasks.length === 0 ? (
         <EmptyState
           icon={Inbox}
-          title={search ? "No results found" : "No records yet"}
+          title={
+            search || source || status || apiKeyId || userId
+              ? "No matching tasks"
+              : "No records yet"
+          }
           description={
-            search ? `Nothing matched "${search}"` : "Upload a document and it will appear here"
+            search || source || status || apiKeyId || userId
+              ? "Adjust the current filters."
+              : "Upload a document and it will appear here."
           }
         />
       ) : (
@@ -311,8 +505,7 @@ export default function HistoryPage() {
                   </TableHead>
                   <TableHead>File</TableHead>
                   {isAdmin && <TableHead className="hidden lg:table-cell">User</TableHead>}
-                  <TableHead className="hidden md:table-cell">Source</TableHead>
-                  <TableHead className="hidden xl:table-cell">Backend</TableHead>
+                  <TableHead className="hidden md:table-cell">Credential</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="hidden xl:table-cell">Size</TableHead>
                   <TableHead className="hidden sm:table-cell">Created</TableHead>
@@ -320,89 +513,78 @@ export default function HistoryPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {tasks.map((t) => {
-                  const status = STATUS_MAP[t.status] || STATUS_MAP.pending;
-                  const isChecked = selected.has(t.id);
+                {tasks.map((task) => {
+                  const taskStatus = STATUS_MAP[task.status] || STATUS_MAP.pending;
+                  const checked = selected.has(task.id);
                   return (
                     <TableRow
-                      key={t.id}
-                      data-state={isChecked ? "selected" : undefined}
-                      className={cn(isChecked && "bg-muted/40")}
+                      key={task.id}
+                      data-state={checked ? "selected" : undefined}
+                      className={cn(checked && "bg-muted/40")}
                     >
                       <TableCell>
                         <Checkbox
-                          checked={isChecked}
-                          onCheckedChange={() => toggleOne(t.id)}
-                          aria-label={`Select ${t.original_name}`}
+                          checked={checked}
+                          onCheckedChange={() => toggleOne(task.id)}
+                          aria-label={`Select ${task.original_name}`}
                         />
                       </TableCell>
                       <TableCell className="max-w-[140px] font-medium sm:max-w-[260px]">
                         <Link
-                          to={`/task/${t.id}`}
-                          className="text-primary hover:underline truncate block"
+                          to={`/task/${task.id}`}
+                          className="block truncate text-primary hover:underline"
                         >
-                          <HighlightText text={t.original_name} query={search} />
+                          <HighlightText text={task.original_name} query={search} />
                         </Link>
-                        {search && t.snippet && (
-                          <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2 font-normal">
-                            <HighlightText text={t.snippet} query={search} />
+                        {isAdmin && (
+                          <p className="mt-0.5 truncate text-xs font-normal text-muted-foreground lg:hidden">
+                            {task.owner_email || "Deleted user"}
+                          </p>
+                        )}
+                        <div className="mt-0.5 md:hidden">
+                          <Credential task={task} compact />
+                        </div>
+                        {search && task.snippet && (
+                          <p className="mt-0.5 line-clamp-2 text-xs font-normal text-muted-foreground">
+                            <HighlightText text={task.snippet} query={search} />
                           </p>
                         )}
                       </TableCell>
                       {isAdmin && (
-                        <TableCell className="hidden lg:table-cell text-muted-foreground">
-                          {t.owner_email || "—"}
+                        <TableCell className="hidden max-w-56 truncate text-muted-foreground lg:table-cell">
+                          {task.owner_email || "Deleted user"}
                         </TableCell>
                       )}
                       <TableCell className="hidden md:table-cell">
-                        <Badge
-                          variant={t.source === "web" ? "secondary" : "outline"}
-                          className="text-[11px]"
-                        >
-                          {t.source.toUpperCase()}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="hidden xl:table-cell text-muted-foreground">
-                        {t.backend}
+                        <Credential task={task} />
                       </TableCell>
                       <TableCell>
                         <Badge
-                          variant={status.variant}
+                          variant={taskStatus.variant}
                           className={cn(
-                            t.status === "processing" && "border-warning text-warning",
-                            t.status === "completed" && "border-success text-success bg-success/10",
+                            task.status === "processing" && "border-warning text-warning",
+                            task.status === "completed" &&
+                              "border-success bg-success/10 text-success",
                           )}
                         >
-                          {status.label}
-                          {t.status === "processing" &&
-                            t.progress &&
-                            (() => {
-                              try {
-                                const p = JSON.parse(t.progress) as { message?: string };
-                                if (p.message)
-                                  return <span className="ml-1 opacity-70">{p.message}</span>;
-                              } catch {
-                                /* ignore */
-                              }
-                              return null;
-                            })()}
+                          {taskStatus.label}
                         </Badge>
                       </TableCell>
-                      <TableCell className="hidden xl:table-cell text-muted-foreground">
-                        {formatSize(t.file_size)}
+                      <TableCell className="hidden text-muted-foreground xl:table-cell">
+                        {formatSize(task.file_size)}
                       </TableCell>
                       <TableCell className="hidden text-muted-foreground sm:table-cell">
-                        {dayjs(t.created_at).format("MM-DD HH:mm")}
+                        {dayjs(task.created_at).format("MM-DD HH:mm")}
                       </TableCell>
                       <TableCell className="w-10">
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                          aria-label={`Delete ${t.original_name}`}
-                          onClick={() => handleDelete(t.id)}
+                          className="size-8 text-muted-foreground hover:text-destructive"
+                          aria-label={`Delete ${task.original_name}`}
+                          onClick={() => void handleDelete(task.id)}
                         >
-                          <Trash2 className="h-4 w-4" />
+                          <Trash2 />
                         </Button>
                       </TableCell>
                     </TableRow>
@@ -413,29 +595,29 @@ export default function HistoryPage() {
           </div>
 
           {data.pagination.pages > 1 && (
-            <div className="flex items-center justify-center gap-2 mt-4">
+            <div className="mt-4 flex items-center justify-center gap-2">
               <Button
                 variant="outline"
                 size="icon"
-                className="h-8 w-8"
+                className="size-8"
                 disabled={page <= 1}
                 aria-label="Previous task page"
                 onClick={() => setPage(page - 1)}
               >
-                <ChevronLeft className="h-4 w-4" />
+                <ChevronLeft />
               </Button>
-              <span className="text-sm text-muted-foreground tabular-nums min-w-[60px] text-center">
+              <span className="min-w-16 text-center text-sm tabular-nums text-muted-foreground">
                 {page} / {data.pagination.pages}
               </span>
               <Button
                 variant="outline"
                 size="icon"
-                className="h-8 w-8"
+                className="size-8"
                 disabled={page >= data.pagination.pages}
                 aria-label="Next task page"
                 onClick={() => setPage(page + 1)}
               >
-                <ChevronRight className="h-4 w-4" />
+                <ChevronRight />
               </Button>
             </div>
           )}

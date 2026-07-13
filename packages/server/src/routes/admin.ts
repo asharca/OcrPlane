@@ -1,4 +1,7 @@
 import { Hono } from "hono";
+import { z } from "zod";
+import { revokeApiKeyAdmin } from "../apikey.ts";
+import { auth } from "../auth.ts";
 import db from "../db.ts";
 import { getSystemSettings, SystemSettingsSchema, updateSystemSettings } from "../settings.ts";
 import { getUserId } from "./helpers.ts";
@@ -94,37 +97,124 @@ function serializeDate(value: string | number): string {
   return value;
 }
 
+interface AdminUserRow {
+  id: string;
+  name: string | null;
+  email: string;
+  role: string | null;
+  banned: boolean | number | null;
+  created_at: string | number;
+  active_keys: number;
+  task_count: number;
+  last_task_at: string | null;
+}
+
+const adminUserSelect = `
+  SELECT u.id, u.name, u.email, u.role, u.banned, u.createdAt AS created_at,
+         (SELECT COUNT(*) FROM api_keys k
+          WHERE k.user_id = u.id AND k.revoked_at IS NULL) AS active_keys,
+         (SELECT COUNT(*) FROM tasks t WHERE t.user_id = u.id) AS task_count,
+         (SELECT MAX(t.created_at) FROM tasks t WHERE t.user_id = u.id) AS last_task_at
+  FROM user u`;
+
+function serializeAdminUser(row: AdminUserRow) {
+  const isAdmin = (row.role ?? "").split(",").some((role) => role.trim() === "admin");
+  return {
+    ...row,
+    role: isAdmin ? ("admin" as const) : ("user" as const),
+    banned: row.banned === true || row.banned === 1,
+    created_at: serializeDate(row.created_at),
+  };
+}
+
+function findAdminUser(id: string) {
+  const row = db.prepare(`${adminUserSelect} WHERE u.id = ?`).get(id) as AdminUserRow | undefined;
+  return row ? serializeAdminUser(row) : undefined;
+}
+
 adminApp.get("/api/admin/users", (c) => {
   const rows = db
     .prepare(
-      `SELECT user.id, user.name, user.email, user.role, user.banned,
-              user.createdAt AS created_at,
-              COUNT(DISTINCT CASE WHEN api_keys.revoked_at IS NULL THEN api_keys.id END) AS active_keys,
-              COUNT(DISTINCT tasks.id) AS task_count,
-              MAX(tasks.created_at) AS last_task_at
-       FROM user
-       LEFT JOIN api_keys ON api_keys.user_id = user.id
-       LEFT JOIN tasks ON tasks.user_id = user.id
-       GROUP BY user.id
-       ORDER BY user.createdAt DESC`,
+      `${adminUserSelect}
+       ORDER BY u.createdAt DESC`,
     )
-    .all() as Array<{
-    id: string;
-    name: string;
-    email: string;
-    role: string | null;
-    banned: boolean | number | null;
-    created_at: string | number;
-    active_keys: number;
-    task_count: number;
-    last_task_at: string | null;
-  }>;
+    .all() as AdminUserRow[];
 
-  const users = rows.map((row) => ({
-    ...row,
-    role: row.role || "user",
-    banned: row.banned === true || row.banned === 1,
-    created_at: serializeDate(row.created_at),
-  }));
+  const users = rows.map(serializeAdminUser);
   return c.json({ users, total: users.length });
+});
+
+const AdminUserUpdateSchema = z
+  .object({
+    role: z.enum(["user", "admin"]).optional(),
+    banned: z.boolean().optional(),
+  })
+  .strict()
+  .refine((value) => value.role !== undefined || value.banned !== undefined);
+
+adminApp.patch("/api/admin/users/:id", async (c) => {
+  let input: unknown;
+  try {
+    input = await c.req.json();
+  } catch {
+    return c.json({ error: "Invalid JSON body" }, 400);
+  }
+  const parsed = AdminUserUpdateSchema.safeParse(input);
+  if (!parsed.success) return c.json({ error: "Invalid user update" }, 400);
+
+  const targetId = c.req.param("id");
+  const actorId = getUserId(c);
+  if (!actorId) return c.json({ error: "Unauthorized" }, 401);
+  if (targetId === actorId && parsed.data.role === "user") {
+    return c.json({ error: "Administrators cannot demote themselves" }, 409);
+  }
+  if (targetId === actorId && parsed.data.banned === true) {
+    return c.json({ error: "Administrators cannot ban themselves" }, 409);
+  }
+  if (!findAdminUser(targetId)) return c.json({ error: "User not found" }, 404);
+
+  const headers = c.req.raw.headers;
+  if (parsed.data.role) {
+    await auth.api.setRole({ headers, body: { userId: targetId, role: parsed.data.role } });
+  }
+  if (parsed.data.banned === true) {
+    await auth.api.banUser({ headers, body: { userId: targetId } });
+  } else if (parsed.data.banned === false) {
+    await auth.api.unbanUser({ headers, body: { userId: targetId } });
+  }
+  if (parsed.data.role === "user" || parsed.data.banned === true) {
+    await auth.api.revokeUserSessions({ headers, body: { userId: targetId } });
+  }
+
+  const user = findAdminUser(targetId);
+  if (!user) return c.json({ error: "User not found" }, 404);
+  return c.json({ user });
+});
+
+adminApp.get("/api/admin/api-keys", (c) => {
+  const keys = db
+    .prepare(
+      `SELECT k.id, k.key_prefix, k.name, k.created_at, k.last_used_at, k.revoked_at,
+              u.id AS owner_id, u.name AS owner_name, u.email AS owner_email,
+              COUNT(t.id) AS task_count,
+              SUM(CASE WHEN t.status = 'completed' THEN 1 ELSE 0 END) AS completed_tasks,
+              SUM(CASE WHEN t.status = 'failed' THEN 1 ELSE 0 END) AS failed_tasks,
+              COALESCE(SUM(t.file_size), 0) AS storage_bytes,
+              MAX(t.created_at) AS last_task_at
+       FROM api_keys k
+       JOIN user u ON u.id = k.user_id
+       LEFT JOIN tasks t ON t.api_key_id = k.id
+       GROUP BY k.id
+       ORDER BY k.created_at DESC`,
+    )
+    .all();
+  c.header("Cache-Control", "private, no-store");
+  return c.json({ keys, total: keys.length });
+});
+
+adminApp.delete("/api/admin/api-keys/:id", (c) => {
+  if (!revokeApiKeyAdmin(c.req.param("id"))) {
+    return c.json({ error: "Active API key not found" }, 404);
+  }
+  return c.json({ message: "Revoked" });
 });

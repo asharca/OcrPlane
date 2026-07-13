@@ -18,6 +18,12 @@ export interface ApiKeySummary {
   name: string | null;
   created_at: string;
   last_used_at: string | null;
+  revoked_at: string | null;
+  task_count: number;
+  completed_tasks: number;
+  failed_tasks: number;
+  storage_bytes: number;
+  last_task_at: string | null;
 }
 
 export interface ValidatedApiKey {
@@ -31,27 +37,6 @@ export class ApiKeyLimitError extends Error {
     this.name = "ApiKeyLimitError";
   }
 }
-
-// Initialize table
-export function initApiKeysTable() {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS api_keys (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      key_hash TEXT NOT NULL UNIQUE,
-      key_prefix TEXT NOT NULL,
-      name TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      last_used_at TEXT,
-      revoked_at TEXT,
-      FOREIGN KEY (user_id) REFERENCES user(id)
-    );
-    CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id);
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_hash_unique ON api_keys(key_hash);
-  `);
-}
-
-initApiKeysTable();
 
 function generateKey(): { full: string; prefix: string } {
   const random = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url");
@@ -111,18 +96,46 @@ export function validateApiKey(key: string): ValidatedApiKey | null {
 
 export function revokeApiKey(keyId: string, userId: string): boolean {
   const result = db
-    .prepare(`UPDATE api_keys SET revoked_at = datetime('now') WHERE id = ? AND user_id = ?`)
+    .prepare(
+      `UPDATE api_keys SET revoked_at = datetime('now')
+       WHERE id = ? AND user_id = ? AND revoked_at IS NULL`,
+    )
     .run(keyId, userId);
   return result.changes > 0;
 }
 
-export function listApiKeys(userId: string): ApiKeySummary[] {
+export function revokeApiKeyAdmin(keyId: string): boolean {
+  const result = db
+    .prepare(`UPDATE api_keys SET revoked_at = datetime('now') WHERE id = ? AND revoked_at IS NULL`)
+    .run(keyId);
+  return result.changes > 0;
+}
+
+export function listApiKeys(
+  userId: string,
+  status: "active" | "revoked" | "all" = "active",
+): ApiKeySummary[] {
+  const statusClause =
+    status === "active"
+      ? "AND api_keys.revoked_at IS NULL"
+      : status === "revoked"
+        ? "AND api_keys.revoked_at IS NOT NULL"
+        : "";
   return db
     .prepare(
-      `SELECT id, key_prefix, name, created_at, last_used_at
+      `SELECT api_keys.id, api_keys.key_prefix, api_keys.name, api_keys.created_at,
+              api_keys.last_used_at, api_keys.revoked_at,
+              COUNT(tasks.id) AS task_count,
+              SUM(CASE WHEN tasks.status = 'completed' THEN 1 ELSE 0 END) AS completed_tasks,
+              SUM(CASE WHEN tasks.status = 'failed' THEN 1 ELSE 0 END) AS failed_tasks,
+              COALESCE(SUM(tasks.file_size), 0) AS storage_bytes,
+              MAX(tasks.created_at) AS last_task_at
        FROM api_keys
-       WHERE user_id = ? AND revoked_at IS NULL
-       ORDER BY created_at DESC`,
+       LEFT JOIN tasks ON tasks.api_key_id = api_keys.id
+       WHERE api_keys.user_id = ?
+       ${statusClause}
+       GROUP BY api_keys.id
+       ORDER BY api_keys.created_at DESC`,
     )
     .all(userId) as ApiKeySummary[];
 }

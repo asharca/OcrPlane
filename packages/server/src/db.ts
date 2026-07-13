@@ -7,6 +7,7 @@ mkdirSync(dirname(DB_PATH), { recursive: true });
 
 const db = new Database(DB_PATH, { create: true });
 db.exec("PRAGMA journal_mode = WAL");
+db.exec("PRAGMA busy_timeout = 5000");
 db.exec("PRAGMA foreign_keys = ON");
 
 db.exec(`
@@ -25,10 +26,25 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     completed_at TEXT,
     file_size INTEGER NOT NULL DEFAULT 0,
-    user_id TEXT
+    user_id TEXT,
+    api_key_id TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_tasks_source ON tasks(source);
+
+  CREATE TABLE IF NOT EXISTS api_keys (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    key_hash TEXT NOT NULL UNIQUE,
+    key_prefix TEXT NOT NULL,
+    name TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    last_used_at TEXT,
+    revoked_at TEXT,
+    FOREIGN KEY (user_id) REFERENCES user(id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_hash_unique ON api_keys(key_hash);
 `);
 
 // ---- Migration system ----
@@ -134,6 +150,15 @@ runMigration(
   `CREATE INDEX IF NOT EXISTS idx_tasks_user_hash_config
    ON tasks(user_id, file_hash, config_version, created_at DESC)`,
 );
+runMigration("add_api_key_id", "ALTER TABLE tasks ADD COLUMN api_key_id TEXT");
+runMigration(
+  "idx_api_key_created",
+  "CREATE INDEX IF NOT EXISTS idx_tasks_api_key_created ON tasks(api_key_id, created_at DESC)",
+);
+runMigration(
+  "idx_api_keys_user_created",
+  "CREATE INDEX IF NOT EXISTS idx_api_keys_user_created ON api_keys(user_id, created_at DESC)",
+);
 
 export interface ContentBlock {
   type: string;
@@ -165,18 +190,22 @@ export interface OcrTask {
   file_size: number;
   file_hash: string | null;
   user_id: string | null;
+  api_key_id: string | null;
   config_version: number;
   owner_email?: string | null;
+  api_key_name?: string | null;
+  api_key_prefix?: string | null;
+  api_key_revoked_at?: string | null;
 }
 
 export const stmt = {
   insert: db.prepare(
-    `INSERT INTO tasks (id, filename, original_name, status, source, backend, lang, file_size, file_hash, user_id, config_version)
-     VALUES ($id, $filename, $original_name, $status, $source, $backend, $lang, $file_size, $file_hash, $user_id, $config_version)`,
+    `INSERT INTO tasks (id, filename, original_name, status, source, backend, lang, file_size, file_hash, user_id, api_key_id, config_version)
+     VALUES ($id, $filename, $original_name, $status, $source, $backend, $lang, $file_size, $file_hash, $user_id, $api_key_id, $config_version)`,
   ),
   insertCached: db.prepare(
-    `INSERT INTO tasks (id, filename, original_name, status, source, backend, lang, file_size, file_hash, result_md, content_list, pages, completed_at, user_id, config_version)
-     VALUES ($id, $filename, $original_name, 'completed', $source, $backend, $lang, $file_size, $file_hash, $result_md, $content_list, $pages, datetime('now'), $user_id, $config_version)`,
+    `INSERT INTO tasks (id, filename, original_name, status, source, backend, lang, file_size, file_hash, result_md, content_list, pages, completed_at, user_id, api_key_id, config_version)
+     VALUES ($id, $filename, $original_name, 'completed', $source, $backend, $lang, $file_size, $file_hash, $result_md, $content_list, $pages, datetime('now'), $user_id, $api_key_id, $config_version)`,
   ),
   findByHash: db.prepare(
     `SELECT * FROM tasks
@@ -202,127 +231,31 @@ export const stmt = {
      SET backend=$backend, lang=$lang, config_version=$config_version
      WHERE id=$id`,
   ),
-  getById: db.prepare(`SELECT * FROM tasks WHERE id=?1 AND user_id = ?2`),
+  getById: db.prepare(
+    `SELECT tasks.*, api_keys.name AS api_key_name, api_keys.key_prefix AS api_key_prefix,
+            api_keys.revoked_at AS api_key_revoked_at
+     FROM tasks LEFT JOIN api_keys ON api_keys.id = tasks.api_key_id
+     WHERE tasks.id = ?1 AND tasks.user_id = ?2`,
+  ),
+  getByIdAndKey: db.prepare(
+    `SELECT tasks.*, api_keys.name AS api_key_name, api_keys.key_prefix AS api_key_prefix,
+            api_keys.revoked_at AS api_key_revoked_at
+     FROM tasks LEFT JOIN api_keys ON api_keys.id = tasks.api_key_id
+     WHERE tasks.id = ?1 AND tasks.user_id = ?2 AND tasks.api_key_id = ?3`,
+  ),
   getByIdAdmin: {
     get: (id: string) =>
       db
         .prepare(
-          `SELECT tasks.*, user.email AS owner_email
-           FROM tasks LEFT JOIN user ON user.id = tasks.user_id
+          `SELECT tasks.*, user.email AS owner_email,
+                  api_keys.name AS api_key_name, api_keys.key_prefix AS api_key_prefix,
+                  api_keys.revoked_at AS api_key_revoked_at
+           FROM tasks
+           LEFT JOIN user ON user.id = tasks.user_id
+           LEFT JOIN api_keys ON api_keys.id = tasks.api_key_id
            WHERE tasks.id = ?1`,
         )
         .get(id),
-  },
-  list: db.prepare(
-    `SELECT id, filename, original_name, status, source, backend, lang, progress, error,
-            created_at, completed_at, file_size
-     FROM tasks WHERE user_id = ?1 ORDER BY created_at DESC LIMIT ?2 OFFSET ?3`,
-  ),
-  listBySource: db.prepare(
-    `SELECT id, filename, original_name, status, source, backend, lang, progress, error,
-            created_at, completed_at, file_size
-     FROM tasks WHERE source=?1 AND user_id = ?2 ORDER BY created_at DESC LIMIT ?3 OFFSET ?4`,
-  ),
-  listAdmin: {
-    all: (limit: number, offset: number) =>
-      db
-        .prepare(
-          `SELECT tasks.id, tasks.filename, tasks.original_name, tasks.status, tasks.source,
-                  tasks.backend, tasks.lang, tasks.progress, tasks.error, tasks.created_at,
-                  tasks.completed_at, tasks.file_size, user.email AS owner_email
-           FROM tasks LEFT JOIN user ON user.id = tasks.user_id
-           ORDER BY tasks.created_at DESC LIMIT ?1 OFFSET ?2`,
-        )
-        .all(limit, offset),
-  },
-  listAdminBySource: {
-    all: (source: string, limit: number, offset: number) =>
-      db
-        .prepare(
-          `SELECT tasks.id, tasks.filename, tasks.original_name, tasks.status, tasks.source,
-                  tasks.backend, tasks.lang, tasks.progress, tasks.error, tasks.created_at,
-                  tasks.completed_at, tasks.file_size, user.email AS owner_email
-           FROM tasks LEFT JOIN user ON user.id = tasks.user_id
-           WHERE tasks.source = ?1
-           ORDER BY tasks.created_at DESC LIMIT ?2 OFFSET ?3`,
-        )
-        .all(source, limit, offset),
-  },
-  count: db.prepare(`SELECT COUNT(*) as total FROM tasks WHERE user_id = ?1`),
-  countAdmin: db.prepare(`SELECT COUNT(*) as total FROM tasks`),
-  countAdminBySource: db.prepare(`SELECT COUNT(*) as total FROM tasks WHERE source = ?1`),
-  countBySource: db.prepare(`SELECT COUNT(*) as total FROM tasks WHERE source=?1 AND user_id = ?2`),
-  countSearch: db.prepare(
-    `SELECT COUNT(*) as total
-     FROM tasks
-     WHERE user_id = ?1
-       AND id IN (SELECT task_id FROM tasks_fts WHERE tasks_fts MATCH ?2)`,
-  ),
-  countBySourceSearch: db.prepare(
-    `SELECT COUNT(*) as total
-     FROM tasks
-     WHERE source = ?1 AND user_id = ?2
-       AND id IN (SELECT task_id FROM tasks_fts WHERE tasks_fts MATCH ?3)`,
-  ),
-  listSearch: db.prepare(
-    `SELECT t.id, t.filename, t.original_name, t.status, t.source, t.backend, t.lang,
-            t.progress, t.error, t.created_at, t.completed_at, t.file_size, t.result_md,
-            snippet(tasks_fts, 2, '', '', '…', 15) as fts_snippet
-     FROM tasks t
-     JOIN tasks_fts ON tasks_fts.task_id = t.id
-     WHERE t.user_id = ?1
-       AND tasks_fts MATCH ?2
-     ORDER BY t.created_at DESC LIMIT ?3 OFFSET ?4`,
-  ),
-  listBySourceSearch: db.prepare(
-    `SELECT t.id, t.filename, t.original_name, t.status, t.source, t.backend, t.lang,
-            t.progress, t.error, t.created_at, t.completed_at, t.file_size, t.result_md,
-            snippet(tasks_fts, 2, '', '', '…', 15) as fts_snippet
-     FROM tasks t
-     JOIN tasks_fts ON tasks_fts.task_id = t.id
-     WHERE t.source = ?1 AND t.user_id = ?2
-       AND tasks_fts MATCH ?3
-     ORDER BY t.created_at DESC LIMIT ?4 OFFSET ?5`,
-  ),
-  countAdminSearch: db.prepare(
-    `SELECT COUNT(*) as total FROM tasks
-     WHERE id IN (SELECT task_id FROM tasks_fts WHERE tasks_fts MATCH ?1)`,
-  ),
-  countAdminBySourceSearch: db.prepare(
-    `SELECT COUNT(*) as total FROM tasks
-     WHERE source = ?1 AND id IN (SELECT task_id FROM tasks_fts WHERE tasks_fts MATCH ?2)`,
-  ),
-  listAdminSearch: {
-    all: (search: string, limit: number, offset: number) =>
-      db
-        .prepare(
-          `SELECT t.id, t.filename, t.original_name, t.status, t.source, t.backend, t.lang,
-                  t.progress, t.error, t.created_at, t.completed_at, t.file_size, t.result_md,
-                  user.email AS owner_email,
-                  snippet(tasks_fts, 2, '', '', '…', 15) as fts_snippet
-           FROM tasks t
-           JOIN tasks_fts ON tasks_fts.task_id = t.id
-           LEFT JOIN user ON user.id = t.user_id
-           WHERE tasks_fts MATCH ?1
-           ORDER BY t.created_at DESC LIMIT ?2 OFFSET ?3`,
-        )
-        .all(search, limit, offset),
-  },
-  listAdminBySourceSearch: {
-    all: (source: string, search: string, limit: number, offset: number) =>
-      db
-        .prepare(
-          `SELECT t.id, t.filename, t.original_name, t.status, t.source, t.backend, t.lang,
-                  t.progress, t.error, t.created_at, t.completed_at, t.file_size, t.result_md,
-                  user.email AS owner_email,
-                  snippet(tasks_fts, 2, '', '', '…', 15) as fts_snippet
-           FROM tasks t
-           JOIN tasks_fts ON tasks_fts.task_id = t.id
-           LEFT JOIN user ON user.id = t.user_id
-           WHERE t.source = ?1 AND tasks_fts MATCH ?2
-           ORDER BY t.created_at DESC LIMIT ?3 OFFSET ?4`,
-        )
-        .all(source, search, limit, offset),
   },
   deleteById: db.prepare(`DELETE FROM tasks WHERE id=?1 AND user_id = ?2`),
   deleteByIdAdmin: db.prepare(`DELETE FROM tasks WHERE id=?1`),

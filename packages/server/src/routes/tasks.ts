@@ -29,7 +29,95 @@ function getAccessibleTask(c: Context, id: string): OcrTask | undefined {
   if (isAdminSession(c)) return stmt.getByIdAdmin.get(id) as OcrTask | undefined;
   const userId = c.get("user").id;
   if (!userId) return undefined;
+  if (c.get("credential") === "apiKey") {
+    const apiKeyId = c.get("apiKeyId");
+    if (!apiKeyId) return undefined;
+    return stmt.getByIdAndKey.get(id, userId, apiKeyId) as OcrTask | undefined;
+  }
   return stmt.getById.get(id, userId) as OcrTask | undefined;
+}
+
+function taskApiKey(task: OcrTask) {
+  if (!task.api_key_id || !task.api_key_prefix) return null;
+  return {
+    id: task.api_key_id,
+    name: task.api_key_name ?? null,
+    key_prefix: task.api_key_prefix,
+    revoked_at: task.api_key_revoked_at ?? null,
+  };
+}
+
+interface TaskQueryFilters {
+  source?: "web" | "api";
+  status?: OcrTask["status"];
+  apiKeyId?: string;
+  userId?: string;
+  searchPattern?: string;
+}
+
+function queryTasks(
+  c: Context,
+  filters: TaskQueryFilters,
+  limit: number,
+  offset: number,
+): { tasks: OcrTask[]; total: number } {
+  const conditions: string[] = [];
+  const values: string[] = [];
+  const admin = isAdminSession(c);
+
+  if (admin) {
+    if (filters.userId) {
+      conditions.push("t.user_id = ?");
+      values.push(filters.userId);
+    }
+  } else {
+    conditions.push("t.user_id = ?");
+    values.push(c.get("user").id);
+    if (c.get("credential") === "apiKey") {
+      conditions.push("t.api_key_id = ?");
+      values.push(c.get("apiKeyId") ?? "");
+    }
+  }
+
+  if (filters.source) {
+    conditions.push("t.source = ?");
+    values.push(filters.source);
+  }
+  if (filters.status) {
+    conditions.push("t.status = ?");
+    values.push(filters.status);
+  }
+  if (filters.apiKeyId === "none") {
+    conditions.push("t.api_key_id IS NULL");
+  } else if (filters.apiKeyId) {
+    conditions.push("t.api_key_id = ?");
+    values.push(filters.apiKeyId);
+  }
+  if (filters.searchPattern) {
+    conditions.push("tasks_fts MATCH ?");
+    values.push(filters.searchPattern);
+  }
+
+  const ftsJoin = filters.searchPattern ? "JOIN tasks_fts ON tasks_fts.task_id = t.id" : "";
+  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  const snippet = filters.searchPattern ? "snippet(tasks_fts, 2, '', '', '…', 15)" : "NULL";
+  const selectSql = `
+    SELECT t.id, t.filename, t.original_name, t.status, t.source, t.backend, t.lang,
+           t.progress, t.error, t.created_at, t.completed_at, t.file_size, t.api_key_id,
+           u.email AS owner_email, k.name AS api_key_name, k.key_prefix AS api_key_prefix,
+           k.revoked_at AS api_key_revoked_at, ${snippet} AS fts_snippet
+    FROM tasks t
+    ${ftsJoin}
+    LEFT JOIN user u ON u.id = t.user_id
+    LEFT JOIN api_keys k ON k.id = t.api_key_id
+    ${where}
+    ORDER BY t.created_at DESC
+    LIMIT ? OFFSET ?`;
+  const countSql = `SELECT COUNT(*) AS total FROM tasks t ${ftsJoin} ${where}`;
+
+  const tasks = db.prepare(selectSql).all(...values, limit, offset) as OcrTask[];
+  const total = (db.prepare(countSql).get(...values) as { total: number }).total;
+  return { tasks, total };
 }
 
 const getTaskRoute = createRoute({
@@ -59,7 +147,7 @@ const getTaskRoute = createRoute({
 tasksApp.openapi(getTaskRoute, (c) => {
   const task = getAccessibleTask(c, c.req.param("id"));
   if (!task) return c.json({ error: "Task not found" }, 404);
-  return c.json(serializeTask(task), 200);
+  return c.json(serializeTask(task, isAdminSession(c)), 200);
 });
 
 const listTasksRoute = createRoute({
@@ -75,6 +163,9 @@ const listTasksRoute = createRoute({
       page: z.string().optional(),
       limit: z.string().optional(),
       source: z.enum(["web", "api"]).optional(),
+      status: z.enum(["pending", "processing", "completed", "failed"]).optional(),
+      api_key_id: z.union([z.string().uuid(), z.literal("none")]).optional(),
+      user_id: z.string().min(1).optional(),
       search: z.string().optional(),
     }),
   },
@@ -90,77 +181,45 @@ tasksApp.openapi(listTasksRoute, (c) => {
   const page = Math.max(1, Number(c.req.query("page")) || 1);
   const limit = Math.min(100, Math.max(1, Number(c.req.query("limit")) || 20));
   const offset = (page - 1) * limit;
-  const source = c.req.query("source");
+  const { source, status, api_key_id: apiKeyId, user_id: userId } = c.req.valid("query");
   const search = c.req.query("search");
-  // FTS5: append * for prefix matching so partial words like "doc" match "document".
-  // Strip non-alphanumeric (preserving CJK) to avoid FTS5 syntax errors from punctuation.
-  const searchPattern = search ? `${search.replace(/[^a-zA-Z0-9一-鿿\s]/g, " ").trim()}*` : null;
-  const userId = getUserId(c);
+  // Quote each prefix term so FTS operators such as OR/AND/NOT are treated as plain text.
+  const normalizedSearch = search?.replace(/[^a-zA-Z0-9一-鿿\s]/g, " ").trim();
+  const searchPattern = normalizedSearch
+    ? normalizedSearch
+        .split(/\s+/)
+        .map((term) => `"${term}"*`)
+        .join(" ")
+    : undefined;
   const admin = isAdminSession(c);
-
-  let tasks: OcrTask[];
-  let total: number;
-
-  if (admin) {
-    if (source === "web" || source === "api") {
-      if (searchPattern) {
-        tasks = stmt.listAdminBySourceSearch.all(source, searchPattern, limit, offset) as OcrTask[];
-        total = (stmt.countAdminBySourceSearch.get(source, searchPattern) as { total: number })
-          .total;
-      } else {
-        tasks = stmt.listAdminBySource.all(source, limit, offset) as OcrTask[];
-        total = (stmt.countAdminBySource.get(source) as { total: number }).total;
-      }
-    } else if (searchPattern) {
-      tasks = stmt.listAdminSearch.all(searchPattern, limit, offset) as OcrTask[];
-      total = (stmt.countAdminSearch.get(searchPattern) as { total: number }).total;
-    } else {
-      tasks = stmt.listAdmin.all(limit, offset) as OcrTask[];
-      total = (stmt.countAdmin.get() as { total: number }).total;
-    }
-  } else if (source === "web" || source === "api") {
-    if (searchPattern) {
-      tasks = stmt.listBySourceSearch.all(
-        source,
-        userId,
-        searchPattern,
-        limit,
-        offset,
-      ) as OcrTask[];
-      total = (stmt.countBySourceSearch.get(source, userId, searchPattern) as { total: number })
-        .total;
-    } else {
-      tasks = stmt.listBySource.all(source, userId, limit, offset) as OcrTask[];
-      total = (stmt.countBySource.get(source, userId) as { total: number }).total;
-    }
-  } else {
-    if (searchPattern) {
-      tasks = stmt.listSearch.all(userId, searchPattern, limit, offset) as OcrTask[];
-      total = (stmt.countSearch.get(userId, searchPattern) as { total: number }).total;
-    } else {
-      tasks = stmt.list.all(userId, limit, offset) as OcrTask[];
-      total = (stmt.count.get(userId) as { total: number }).total;
-    }
-  }
+  const { tasks, total } = queryTasks(
+    c,
+    { source, status, apiKeyId, userId, searchPattern },
+    limit,
+    offset,
+  );
 
   const taskItems = (
     tasks as (OcrTask & { result_md?: string | null; fts_snippet?: string | null })[]
-  ).map((task) => ({
-    id: task.id,
-    filename: task.filename,
-    original_name: task.original_name,
-    status: task.status,
-    source: task.source,
-    backend: task.backend,
-    lang: task.lang,
-    progress: task.progress,
-    error: task.error,
-    created_at: task.created_at,
-    completed_at: task.completed_at,
-    file_size: task.file_size,
-    snippet: searchPattern ? (task.fts_snippet ?? null) : null,
-    owner_email: task.owner_email ?? null,
-  }));
+  ).map((task) => {
+    const item = {
+      id: task.id,
+      filename: task.filename,
+      original_name: task.original_name,
+      status: task.status,
+      source: task.source,
+      backend: task.backend,
+      lang: task.lang,
+      progress: task.progress,
+      error: task.error,
+      created_at: task.created_at,
+      completed_at: task.completed_at,
+      file_size: task.file_size,
+      snippet: searchPattern ? (task.fts_snippet ?? null) : null,
+      api_key: taskApiKey(task),
+    };
+    return admin ? { ...item, owner_email: task.owner_email ?? null } : item;
+  });
 
   return c.json(
     {
@@ -241,13 +300,20 @@ tasksApp.openapi(batchDeleteRoute, (c) => {
   const userId = c.get("user").id;
   const admin = isAdminSession(c);
 
-  for (const id of ids) {
-    const task = getAccessibleTask(c, id);
-    if (task) cleanFile(join(UPLOAD_DIR, task.filename));
-  }
-  if (admin) stmt.deleteByIdsAdmin(ids);
-  else stmt.deleteByIds(ids, userId);
-  return c.json({ deleted: ids.length }, 200);
+  const accessible = [
+    ...new Map(
+      ids
+        .map((id) => getAccessibleTask(c, id))
+        .filter((task): task is OcrTask => Boolean(task))
+        .map((task) => [task.id, task]),
+    ).values(),
+  ];
+  for (const task of accessible) cleanFile(join(UPLOAD_DIR, task.filename));
+  const accessibleIds = accessible.map((task) => task.id);
+  if (!accessibleIds.length) return c.json({ deleted: 0 }, 200);
+  if (admin) stmt.deleteByIdsAdmin(accessibleIds);
+  else stmt.deleteByIds(accessibleIds, userId);
+  return c.json({ deleted: accessibleIds.length }, 200);
 });
 
 const updateContentRoute = createRoute({
@@ -296,7 +362,7 @@ tasksApp.openapi(updateContentRoute, (c) => {
   else stmt.updateContent.run({ ...values, $user_id: userId });
 
   const updated = getAccessibleTask(c, task.id) as OcrTask;
-  return c.json(serializeTask(updated), 200);
+  return c.json(serializeTask(updated, admin), 200);
 });
 
 const reprocessRoute = createRoute({
@@ -478,11 +544,20 @@ tasksApp.openapi(reprocessRoute, async (c) => {
 tasksApp.get("/files/:filename", async (c) => {
   const userId = getUserId(c);
   const filename = c.req.param("filename");
-  const task = isAdminSession(c)
-    ? (db.prepare(`SELECT * FROM tasks WHERE filename = ?`).get(filename) as OcrTask | undefined)
-    : (db.prepare(`SELECT * FROM tasks WHERE filename = ? AND user_id = ?`).get(filename, userId) as
-        | OcrTask
-        | undefined);
+  let task: OcrTask | undefined;
+  if (isAdminSession(c)) {
+    task = db.prepare(`SELECT * FROM tasks WHERE filename = ?`).get(filename) as
+      | OcrTask
+      | undefined;
+  } else if (c.get("credential") === "apiKey") {
+    task = db
+      .prepare(`SELECT * FROM tasks WHERE filename = ? AND user_id = ? AND api_key_id = ?`)
+      .get(filename, userId, c.get("apiKeyId") ?? "") as OcrTask | undefined;
+  } else {
+    task = db
+      .prepare(`SELECT * FROM tasks WHERE filename = ? AND user_id = ?`)
+      .get(filename, userId) as OcrTask | undefined;
+  }
   if (!task) return c.json({ error: "File not found" }, 404);
 
   const filepath = join(UPLOAD_DIR, filename);
@@ -499,16 +574,29 @@ tasksApp.get("/files/:filename", async (c) => {
 tasksApp.get("/files/img/:filename", async (c) => {
   const userId = getUserId(c);
   const filename = c.req.param("filename");
-  const task = isAdminSession(c)
-    ? (db
-        .prepare(`SELECT * FROM tasks WHERE result_md LIKE ? OR content_list LIKE ? LIMIT 1`)
-        .get(`%${filename}%`, `%${filename}%`) as OcrTask | undefined)
-    : (db
-        .prepare(
-          `SELECT * FROM tasks
-           WHERE (result_md LIKE ? OR content_list LIKE ?) AND user_id = ? LIMIT 1`,
-        )
-        .get(`%${filename}%`, `%${filename}%`, userId) as OcrTask | undefined);
+  let task: OcrTask | undefined;
+  if (isAdminSession(c)) {
+    task = db
+      .prepare(`SELECT * FROM tasks WHERE result_md LIKE ? OR content_list LIKE ? LIMIT 1`)
+      .get(`%${filename}%`, `%${filename}%`) as OcrTask | undefined;
+  } else if (c.get("credential") === "apiKey") {
+    task = db
+      .prepare(
+        `SELECT * FROM tasks
+         WHERE (result_md LIKE ? OR content_list LIKE ?) AND user_id = ? AND api_key_id = ?
+         LIMIT 1`,
+      )
+      .get(`%${filename}%`, `%${filename}%`, userId, c.get("apiKeyId") ?? "") as
+      | OcrTask
+      | undefined;
+  } else {
+    task = db
+      .prepare(
+        `SELECT * FROM tasks
+         WHERE (result_md LIKE ? OR content_list LIKE ?) AND user_id = ? LIMIT 1`,
+      )
+      .get(`%${filename}%`, `%${filename}%`, userId) as OcrTask | undefined;
+  }
   if (!task) return c.json({ error: "Image not found" }, 404);
 
   const filepath = join(UPLOAD_DIR, "img", filename);
