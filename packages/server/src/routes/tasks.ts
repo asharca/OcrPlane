@@ -4,12 +4,13 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import db, { type ContentBlock, type OcrTask, stmt } from "../db.ts";
 import { isAdminSession } from "../middleware/index.ts";
-import { extractPdfPages, type ParseOptions, parseFile, rotateFile } from "../mineru.ts";
+import { extractPdfPages, parseFile, rotateFile } from "../mineru.ts";
 import { getSystemSettings } from "../settings.ts";
 import {
   cleanFile,
   getUserId,
   MIME_MAP,
+  parseOptionsFromSettings,
   processTask,
   serializeTask,
   UPLOAD_DIR,
@@ -24,6 +25,50 @@ import {
 } from "./schemas.ts";
 
 export const tasksApp = new OpenAPIHono();
+
+export function contentBlockMarkdown(block: ContentBlock): string {
+  if (block.list_items?.length) {
+    return block.list_items.map((item) => `- ${item}`).join("\n");
+  }
+
+  const captions = [
+    ...(block.image_caption ?? []),
+    ...(block.image_footnote ?? []),
+    ...(block.table_caption ?? []),
+    ...(block.table_footnote ?? []),
+    ...(block.chart_caption ?? []),
+    ...(block.chart_footnote ?? []),
+    ...(block.code_caption ?? []),
+    ...(block.code_footnote ?? []),
+  ];
+  const chunks: string[] = [];
+
+  if ((block.type === "image" || block.type === "chart") && block.img_url) {
+    const alt = (captions[0] || block.type).replace(/[[\]]/g, "");
+    chunks.push(`![${alt}](${block.img_url})`);
+  }
+  if (block.type === "table" && block.table_body) chunks.push(block.table_body);
+  else if (block.type === "code" && block.code_body) {
+    const codeBody = block.code_body.trim();
+    if (/^(?:```|~~~)/.test(codeBody)) chunks.push(codeBody);
+    else {
+      const fence = codeBody.includes("```") ? "````" : "```";
+      chunks.push(`${fence}\n${codeBody}\n${fence}`);
+    }
+  } else if (block.text) {
+    const level = block.text_level;
+    chunks.push(
+      level !== undefined && Number.isInteger(level) && level >= 1 && level <= 6
+        ? `${"#".repeat(level)} ${block.text}`
+        : block.text,
+    );
+  }
+
+  if (block.content && block.content !== block.text) chunks.push(block.content);
+
+  chunks.push(...captions);
+  return [...new Set(chunks.filter(Boolean))].join("\n\n");
+}
 
 function getAccessibleTask(c: Context, id: string): OcrTask | undefined {
   if (isAdminSession(c)) return stmt.getByIdAdmin.get(id) as OcrTask | undefined;
@@ -429,14 +474,7 @@ tasksApp.openapi(reprocessRoute, async (c) => {
     await rotateFile(filePath, body.rotate, body.rotate_pages);
   }
 
-  const options: ParseOptions = {
-    backend: settings.backend,
-    lang_list: [settings.lang],
-    parse_method: settings.parse_method,
-    formula_enable: settings.formula_enable,
-    table_enable: settings.table_enable,
-    mineru_url: settings.mineru_url,
-  };
+  const options = parseOptionsFromSettings(settings);
   stmt.setConfig.run({
     $id: task.id,
     $backend: settings.backend,
@@ -493,10 +531,8 @@ tasksApp.openapi(reprocessRoute, async (c) => {
             chunks = [];
             pageMds.set(pi, chunks);
           }
-          if (block.text) chunks.push(block.text);
-          else if (block.list_items)
-            chunks.push(block.list_items.map((li: string) => `- ${li}`).join("\n"));
-          else if (block.table_body) chunks.push(block.table_body);
+          const markdown = contentBlockMarkdown(block);
+          if (markdown) chunks.push(markdown);
         }
         const sortedPages = [...pageMds.keys()].sort((a, b) => a - b);
         const newMd = sortedPages

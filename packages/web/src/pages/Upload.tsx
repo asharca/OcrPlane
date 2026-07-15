@@ -32,9 +32,8 @@ export default function UploadPage() {
     onDrop,
     accept: {
       "application/pdf": [".pdf"],
-      "image/*": [".png", ".jpg", ".jpeg", ".tiff", ".bmp", ".gif"],
+      "image/*": [".png", ".jpg", ".jpeg", ".jp2", ".webp", ".tiff", ".bmp", ".gif"],
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
-      "application/vnd.ms-excel": [".xls"],
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
       "application/vnd.openxmlformats-officedocument.presentationml.presentation": [".pptx"],
     },
@@ -94,7 +93,7 @@ export default function UploadPage() {
                 <div className="text-center">
                   <p className="font-medium">Drag & drop your file here</p>
                   <p className="text-sm text-muted-foreground mt-1">
-                    or click to browse &middot; PDF, PNG, JPG, TIFF, BMP, GIF, DOCX, XLSX, XLS, PPTX
+                    or click to browse &middot; PDF, images, DOCX, XLSX, PPTX
                   </p>
                 </div>
               </>

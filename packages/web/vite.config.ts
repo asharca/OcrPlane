@@ -41,7 +41,6 @@ export default defineConfig({
       "/tasks": "http://localhost:3001",
       "/files": "http://localhost:3001",
       "/docs": "http://localhost:3001",
-      "/swagger": "http://localhost:3001",
     },
   },
 });

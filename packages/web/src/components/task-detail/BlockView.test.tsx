@@ -59,4 +59,75 @@ describe("BlockView", () => {
     );
     expect(getByText("No regions detected")).toBeInTheDocument();
   });
+
+  it("renders MineRU image-analysis content for chart blocks", () => {
+    const { getByText, getByRole } = render(
+      <BlockView
+        blocks={[
+          {
+            type: "chart",
+            bbox: [0, 0, 1, 1],
+            page_idx: 0,
+            img_path: "images/chart.png",
+            img_url: "/files/img/chart.png",
+            content: "Revenue increased by 20%.",
+            chart_caption: ["Quarterly revenue"],
+          },
+        ]}
+        activeBlock={null}
+        blockRefs={refs()}
+        onBlockHover={noop}
+        editing={false}
+        editBlocks={[]}
+        onEditBlock={noop}
+      />,
+    );
+
+    expect(getByRole("img", { name: "images/chart.png" })).toBeInTheDocument();
+    expect(getByText("Revenue increased by 20%.")).toBeInTheDocument();
+    expect(getByText("Quarterly revenue")).toBeInTheDocument();
+  });
+
+  it("renders Office index items and code annotations", () => {
+    const { getByText } = render(
+      <BlockView
+        blocks={[
+          { type: "index", list_items: ["Chapter one", "Chapter two"] },
+          {
+            type: "code",
+            code_body: "```js\nconsole.log('hello')\n```",
+            code_caption: ["Example code"],
+            code_footnote: ["Runs in JavaScript"],
+          },
+        ]}
+        activeBlock={null}
+        blockRefs={refs()}
+        onBlockHover={noop}
+        editing={false}
+        editBlocks={[]}
+        onEditBlock={noop}
+      />,
+    );
+
+    expect(getByText("Chapter one")).toBeInTheDocument();
+    expect(getByText("Chapter two")).toBeInTheDocument();
+    expect(getByText("Example code")).toBeInTheDocument();
+    expect(getByText("Runs in JavaScript")).toBeInTheDocument();
+  });
+
+  it("allows equation blocks to be edited", () => {
+    const { getByRole } = render(
+      <BlockView
+        blocks={[]}
+        activeBlock={null}
+        blockRefs={refs()}
+        onBlockHover={noop}
+        editing={true}
+        editBlocks={[{ type: "equation", text: "x^2" }]}
+        onEditBlock={noop}
+      />,
+    );
+
+    expect(getByRole("textbox")).toHaveValue("x^2");
+  });
 });

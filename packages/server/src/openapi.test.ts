@@ -77,6 +77,8 @@ describe("Public OpenAPI contract", () => {
       "parse_method",
       "formula_enable",
       "table_enable",
+      "image_analysis",
+      "server_url",
       "mineru_url",
     ];
 

@@ -2,9 +2,16 @@ import { mkdirSync } from "node:fs";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { v4 as uuid } from "uuid";
 import { type OcrTask, stmt } from "../db.ts";
-import { type ParseOptions, parseFile } from "../mineru.ts";
+import { parseFile } from "../mineru.ts";
 import { getSystemSettings } from "../settings.ts";
-import { processTask, readUploadFile, saveBuffer, saveForCached, UPLOAD_DIR } from "./helpers.ts";
+import {
+  parseOptionsFromSettings,
+  processTask,
+  readUploadFile,
+  saveBuffer,
+  saveForCached,
+  UPLOAD_DIR,
+} from "./helpers.ts";
 import {
   ApiParseRequestSchema,
   ErrorSchema,
@@ -114,14 +121,7 @@ uploadApp.openapi(uploadRoute, async (c) => {
     $config_version: settings.version,
   });
 
-  const options: ParseOptions = {
-    backend,
-    lang_list: [lang],
-    parse_method: settings.parse_method,
-    formula_enable: settings.formula_enable,
-    table_enable: settings.table_enable,
-    mineru_url: settings.mineru_url,
-  };
+  const options = parseOptionsFromSettings(settings);
 
   processTask({ id, original_name: file.name }, saved.path, options);
   return c.json({ id, status: "pending" as const, message: "Processing started" }, 200);
@@ -220,16 +220,10 @@ uploadApp.openapi(parseAsyncRoute, async (c) => {
     $config_version: settings.version,
   });
 
-  const options: ParseOptions = {
-    backend,
-    lang_list: langList,
-    parse_method: settings.parse_method,
-    formula_enable: settings.formula_enable,
-    table_enable: settings.table_enable,
+  const options = parseOptionsFromSettings(settings, {
     start_page_id: body.start_page_id ? Number(body.start_page_id) : undefined,
     end_page_id: body.end_page_id ? Number(body.end_page_id) : undefined,
-    mineru_url: settings.mineru_url,
-  };
+  });
 
   processTask({ id, original_name: file.name }, saved.path, options);
   return c.json({ id, status: "pending" as const, message: "Processing started" }, 200);
@@ -342,16 +336,10 @@ uploadApp.openapi(parseSyncRoute, async (c) => {
     $config_version: settings.version,
   });
 
-  const options: ParseOptions = {
-    backend,
-    lang_list: langList,
-    parse_method: settings.parse_method,
-    formula_enable: settings.formula_enable,
-    table_enable: settings.table_enable,
+  const options = parseOptionsFromSettings(settings, {
     start_page_id: body.start_page_id ? Number(body.start_page_id) : undefined,
     end_page_id: body.end_page_id ? Number(body.end_page_id) : undefined,
-    mineru_url: settings.mineru_url,
-  };
+  });
 
   try {
     stmt.setStatus.run({ $id: id, $status: "processing" });

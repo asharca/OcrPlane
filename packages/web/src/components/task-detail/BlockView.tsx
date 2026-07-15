@@ -6,7 +6,13 @@ import { sanitizeTableHtml } from "@/lib/sanitize";
 import { cn } from "@/lib/utils";
 import type { ContentBlock } from "../../api.ts";
 import { CopyButton } from "./CopyButton.tsx";
-import { HighlightText, typeColor } from "./utils.tsx";
+import {
+  blockSupplementalText,
+  codeBlockMarkdown,
+  HighlightText,
+  isVisualBlock,
+  typeColor,
+} from "./utils.tsx";
 
 interface BlockViewProps {
   blocks: ContentBlock[];
@@ -71,10 +77,18 @@ export function BlockView({
             >
               {block.type}
               {block.text_level ? ` h${block.text_level}` : ""}
+              {block.sub_type ? ` / ${block.sub_type}` : ""}
             </Badge>
-            {!editing && (block.text || block.list_items) && (
+            {!editing && (block.text || block.code_body || block.content || block.list_items) && (
               <span className="ml-auto">
-                <CopyButton text={block.text || (block.list_items ?? []).join("\n")} />
+                <CopyButton
+                  text={
+                    block.text ||
+                    block.code_body ||
+                    block.content ||
+                    (block.list_items ?? []).join("\n")
+                  }
+                />
               </span>
             )}
           </div>
@@ -84,14 +98,20 @@ export function BlockView({
             (block.type === "text" ||
               block.type === "title" ||
               block.type === "formula" ||
-              block.type === "interline_equation") ? (
+              block.type === "equation" ||
+              block.type === "interline_equation" ||
+              block.type === "code") ? (
               <Textarea
-                value={block.text || ""}
+                value={block.type === "code" ? block.code_body || "" : block.text || ""}
                 onChange={(e) => onEditBlock(i, e.target.value)}
                 className="min-h-[40px] text-sm resize-none"
-                rows={Math.max(1, (block.text || "").split("\n").length)}
+                rows={Math.max(
+                  1,
+                  (block.type === "code" ? block.code_body || "" : block.text || "").split("\n")
+                    .length,
+                )}
               />
-            ) : editing && block.type === "list" && block.list_items ? (
+            ) : editing && block.list_items !== undefined ? (
               <Textarea
                 value={block.list_items.join("\n")}
                 onChange={(e) => onEditBlock(i, e.target.value)}
@@ -100,23 +120,48 @@ export function BlockView({
               />
             ) : (
               <div className="rendered-md">
-                {block.type === "image" ? (
-                  block.img_url ? (
-                    <img
-                      src={block.img_url}
-                      alt={block.img_path || "extracted image"}
-                      className="max-w-full h-auto rounded"
-                    />
-                  ) : (
-                    <em className="text-muted-foreground">(image region)</em>
-                  )
+                {isVisualBlock(block) ? (
+                  <div className="space-y-2">
+                    {block.img_url ? (
+                      <img
+                        src={block.img_url}
+                        alt={block.img_path || `extracted ${block.type}`}
+                        className="h-auto max-w-full rounded"
+                      />
+                    ) : (
+                      <em className="text-muted-foreground">({block.type} region)</em>
+                    )}
+                    {blockSupplementalText(block).map((text) => (
+                      <Markdown key={text} remarkPlugins={[remarkGfm]}>
+                        {text}
+                      </Markdown>
+                    ))}
+                  </div>
                 ) : block.type === "table" && block.table_body ? (
-                  <div
-                    className="overflow-x-auto"
-                    // biome-ignore lint/security/noDangerouslySetInnerHtml: server-provided sanitized table HTML
-                    dangerouslySetInnerHTML={{ __html: sanitizeTableHtml(block.table_body) }}
-                  />
-                ) : block.type === "list" && block.list_items ? (
+                  <div className="space-y-2">
+                    <div
+                      className="overflow-x-auto"
+                      // biome-ignore lint/security/noDangerouslySetInnerHtml: server-provided sanitized table HTML
+                      dangerouslySetInnerHTML={{ __html: sanitizeTableHtml(block.table_body) }}
+                    />
+                    {blockSupplementalText(block).map((text) => (
+                      <Markdown key={text} remarkPlugins={[remarkGfm]}>
+                        {text}
+                      </Markdown>
+                    ))}
+                  </div>
+                ) : block.type === "code" && block.code_body ? (
+                  <div className="space-y-2">
+                    <Markdown remarkPlugins={[remarkGfm]}>
+                      {codeBlockMarkdown(block.code_body)}
+                    </Markdown>
+                    {blockSupplementalText(block).map((text) => (
+                      <Markdown key={text} remarkPlugins={[remarkGfm]}>
+                        {text}
+                      </Markdown>
+                    ))}
+                  </div>
+                ) : block.list_items?.length ? (
                   <ul className="list-disc pl-5 space-y-1">
                     {block.list_items.map((item, li) => (
                       // biome-ignore lint/suspicious/noArrayIndexKey: list items are stable
@@ -130,7 +175,9 @@ export function BlockView({
                     <HighlightText text={block.text} query={searchQuery} />
                   </p>
                 ) : (
-                  <Markdown remarkPlugins={[remarkGfm]}>{block.text || ""}</Markdown>
+                  <Markdown remarkPlugins={[remarkGfm]}>
+                    {block.text || block.code_body || block.content || ""}
+                  </Markdown>
                 )}
               </div>
             )}

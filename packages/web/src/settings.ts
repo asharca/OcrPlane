@@ -8,11 +8,20 @@ export const BACKENDS = [
 
 export const LANGS = [
   { value: "ch", label: "中文/英文" },
+  { value: "ch_lite", label: "中文/英文/日文 (Lite)" },
+  { value: "ch_server", label: "中文/英文/日文 (Server)" },
   { value: "en", label: "English" },
-  { value: "japan", label: "日本語" },
   { value: "korean", label: "한국어" },
+  { value: "japan", label: "日本語" },
+  { value: "chinese_cht", label: "繁體中文" },
+  { value: "ta", label: "Tamil" },
+  { value: "te", label: "Telugu" },
+  { value: "ka", label: "Kannada" },
+  { value: "th", label: "Thai" },
+  { value: "el", label: "Greek" },
   { value: "latin", label: "Latin languages" },
   { value: "arabic", label: "Arabic" },
+  { value: "east_slavic", label: "East Slavic" },
   { value: "cyrillic", label: "Cyrillic" },
   { value: "devanagari", label: "Devanagari" },
 ] as const;
@@ -29,6 +38,8 @@ export interface OcrSettings {
   parse_method: string;
   formula_enable: boolean;
   table_enable: boolean;
+  image_analysis: boolean;
+  server_url: string | null;
   mineru_url: string;
 }
 
@@ -44,12 +55,14 @@ export const DEFAULTS: OcrSettings = {
   parse_method: "auto",
   formula_enable: true,
   table_enable: true,
+  image_analysis: true,
+  server_url: null,
   mineru_url: "",
 };
 
 export const ADMIN_DEFAULTS: AdminSettings = {
   ...DEFAULTS,
-  max_upload_mb: 50,
+  max_upload_mb: 100,
   max_keys_per_user: 5,
   registration_enabled: true,
 };

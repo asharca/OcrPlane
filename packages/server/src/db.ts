@@ -162,14 +162,27 @@ runMigration(
 
 export interface ContentBlock {
   type: string;
-  bbox: [number, number, number, number];
+  bbox?: [number, number, number, number];
   text?: string;
   text_level?: number;
+  text_format?: string;
+  sub_type?: string;
+  content?: string;
   page_idx?: number;
   img_path?: string;
   img_url?: string;
   table_body?: string;
   list_items?: string[];
+  image_caption?: string[];
+  image_footnote?: string[];
+  table_caption?: string[];
+  table_footnote?: string[];
+  chart_caption?: string[];
+  chart_footnote?: string[];
+  code_body?: string;
+  code_caption?: string[];
+  code_footnote?: string[];
+  anchor?: string;
 }
 
 export interface OcrTask {

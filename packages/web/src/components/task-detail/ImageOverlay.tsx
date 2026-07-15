@@ -63,6 +63,7 @@ export function ImageOverlay({
             <image href={src} x={0} y={0} width={w} height={h} />
             {rotation === 0 &&
               blocks.map((block, i) => {
+                if (!block.bbox) return null;
                 const [bx0, by0, bx1, by1] = block.bbox;
                 const x0 = bx0 * sx,
                   y0 = by0 * sy,

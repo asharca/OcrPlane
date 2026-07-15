@@ -4,6 +4,7 @@ import { v4 as uuid } from "uuid";
 import type { AuthUser } from "../auth.ts";
 import { type OcrTask, stmt } from "../db.ts";
 import { type ParseOptions, parseFile } from "../mineru.ts";
+import type { VersionedSystemSettings } from "../settings.ts";
 
 export const UPLOAD_DIR = process.env.UPLOAD_DIR || "./uploads";
 
@@ -15,8 +16,9 @@ export const ALLOWED_EXTS = new Set([
   ".tiff",
   ".bmp",
   ".gif",
+  ".webp",
+  ".jp2",
   ".xlsx",
-  ".xls",
   ".docx",
   ".pptx",
 ]);
@@ -29,8 +31,9 @@ export const MIME_MAP: Record<string, string> = {
   ".tiff": "image/tiff",
   ".bmp": "image/bmp",
   ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".jp2": "image/jp2",
   ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  ".xls": "application/vnd.ms-excel",
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   ".mjs": "application/javascript",
@@ -40,6 +43,23 @@ export const MIME_MAP: Record<string, string> = {
 export function getUserId(c: { get: (key: string) => unknown }): string | null {
   const user = c.get("user") as AuthUser | undefined;
   return user?.id ?? null;
+}
+
+export function parseOptionsFromSettings(
+  settings: VersionedSystemSettings,
+  overrides: Partial<ParseOptions> = {},
+): ParseOptions {
+  return {
+    backend: settings.backend,
+    lang_list: [settings.lang],
+    parse_method: settings.parse_method,
+    formula_enable: settings.formula_enable,
+    table_enable: settings.table_enable,
+    image_analysis: settings.image_analysis,
+    server_url: settings.backend.endsWith("-http-client") ? settings.server_url : null,
+    mineru_url: settings.mineru_url,
+    ...overrides,
+  };
 }
 
 export async function readUploadFile(
