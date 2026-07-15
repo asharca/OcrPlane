@@ -17,6 +17,8 @@ const settings = {
   parse_method: "auto",
   formula_enable: true,
   table_enable: true,
+  image_analysis: true,
+  server_url: null,
   mineru_url: "http://127.0.0.1:8001",
   max_upload_mb: 50,
   max_keys_per_user: 5,
@@ -46,6 +48,52 @@ describe("SettingsPanel", () => {
       expect(api.updateAdminSettings).toHaveBeenCalledWith({
         ...settings,
         mineru_url: "http://mineru.internal:8001",
+      }),
+    );
+  });
+
+  it("saves image analysis and the HTTP model endpoint", async () => {
+    const user = userEvent.setup();
+    const httpSettings = {
+      ...settings,
+      backend: "hybrid-http-client",
+      server_url: null,
+    };
+    api.getAdminSettings.mockResolvedValueOnce(httpSettings);
+    render(<SettingsPanel />);
+
+    const endpoint = await screen.findByLabelText("Model server endpoint");
+    await user.type(endpoint, "http://model.internal:30000/v1");
+    await user.click(screen.getByRole("switch", { name: "Image and chart analysis" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(api.updateAdminSettings).toHaveBeenCalledWith({
+        ...httpSettings,
+        image_analysis: false,
+        server_url: "http://model.internal:30000/v1",
+      }),
+    );
+  });
+
+  it("clears a hidden model endpoint after switching away from an HTTP backend", async () => {
+    const user = userEvent.setup();
+    api.getAdminSettings.mockResolvedValueOnce({
+      ...settings,
+      backend: "hybrid-http-client",
+      server_url: "invalid model URL",
+    });
+    render(<SettingsPanel />);
+
+    await user.click(await screen.findByLabelText("Backend"));
+    await user.click(await screen.findByText("Hybrid Auto (新一代多语言高精度)"));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(api.updateAdminSettings).toHaveBeenCalledWith({
+        ...settings,
+        backend: "hybrid-auto-engine",
+        server_url: null,
       }),
     );
   });

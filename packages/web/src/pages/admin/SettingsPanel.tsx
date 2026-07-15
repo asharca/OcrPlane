@@ -45,14 +45,19 @@ function SettingRow({ id, label, description, children }: SettingRowProps) {
 }
 
 function validate(settings: AdminSettings): string {
-  if (settings.mineru_url) {
+  for (const [value, label] of [
+    [settings.mineru_url, "MineRU URL"],
+    [settings.server_url, "Model server URL"],
+  ] as const) {
+    if (!value) continue;
     try {
-      const url = new URL(settings.mineru_url);
+      const url = new URL(value);
       if (url.protocol !== "http:" && url.protocol !== "https:") {
-        return "MineRU URL must use HTTP or HTTPS.";
+        return `${label} must use HTTP or HTTPS.`;
       }
+      if (url.username || url.password) return `${label} must not contain credentials.`;
     } catch {
-      return "MineRU URL is not valid.";
+      return `${label} is not valid.`;
     }
   }
   if (!Number.isInteger(settings.max_upload_mb) || settings.max_upload_mb < 1) {
@@ -112,7 +117,11 @@ export function SettingsPanel() {
   const handleSave = async (event: FormEvent) => {
     event.preventDefault();
     if (!draft) return;
-    const normalized = { ...draft, mineru_url: draft.mineru_url.trim() };
+    const normalized = {
+      ...draft,
+      mineru_url: draft.mineru_url.trim(),
+      server_url: draft.backend.endsWith("-http-client") ? draft.server_url?.trim() || null : null,
+    };
     const validationError = validate(normalized);
     if (validationError) {
       setError(validationError);
@@ -145,12 +154,15 @@ export function SettingsPanel() {
     }
   };
 
-  if (loading) return <LoadingSkeleton rows={7} />;
+  if (loading) return <LoadingSkeleton rows={9} />;
   if (!draft || !saved) {
     return (
       <ErrorState title="Configuration unavailable" description={error} retry={loadSettings} />
     );
   }
+
+  const usesHttpClient = draft.backend.endsWith("-http-client");
+  const supportsImageAnalysis = draft.backend !== "pipeline";
 
   return (
     <form onSubmit={handleSave} className="space-y-8">
@@ -274,6 +286,21 @@ export function SettingsPanel() {
             </SelectContent>
           </Select>
         </SettingRow>
+        {usesHttpClient && (
+          <SettingRow
+            id="server-url"
+            label="Model server endpoint"
+            description="Optional OpenAI-compatible endpoint for the selected HTTP client backend. When empty, MineRU uses its own model-server environment configuration."
+          >
+            <Input
+              id="server-url"
+              type="url"
+              value={draft.server_url ?? ""}
+              onChange={(event) => setField("server_url", event.target.value || null)}
+              placeholder="http://127.0.0.1:30000"
+            />
+          </SettingRow>
+        )}
         <SettingRow
           id="language"
           label="Language"
@@ -343,6 +370,27 @@ export function SettingsPanel() {
               onCheckedChange={(checked) => setField("table_enable", checked)}
             />
             <span className="text-sm">{draft.table_enable ? "Enabled" : "Disabled"}</span>
+          </div>
+        </SettingRow>
+        <SettingRow
+          id="image-analysis"
+          label="Image and chart analysis"
+          description="Analyze visual regions with VLM or hybrid backends. Pipeline does not consume this setting."
+        >
+          <div className="flex items-center justify-between gap-4 md:justify-start">
+            <Switch
+              id="image-analysis"
+              checked={draft.image_analysis}
+              disabled={!supportsImageAnalysis}
+              onCheckedChange={(checked) => setField("image_analysis", checked)}
+            />
+            <span className="text-sm">
+              {supportsImageAnalysis
+                ? draft.image_analysis
+                  ? "Enabled"
+                  : "Disabled"
+                : "Not available for Pipeline"}
+            </span>
           </div>
         </SettingRow>
       </section>

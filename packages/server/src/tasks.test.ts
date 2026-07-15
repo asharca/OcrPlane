@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 import type { Hono } from "hono";
-import type { stmt as StmtType } from "./db.ts";
+import type { ContentBlock, stmt as StmtType } from "./db.ts";
 
 // DB_PATH, UPLOAD_DIR, and initial cleanup are handled by test-preload.ts
 
@@ -9,6 +9,7 @@ describe("Upload & Tasks API", () => {
   let cookie: string;
   let userId: string;
   let stmt: typeof StmtType;
+  let blockMarkdown: (block: ContentBlock) => string;
   const suiteId = crypto.randomUUID();
   const userEmail = `tasks-user-${suiteId}@test.example`;
 
@@ -16,6 +17,7 @@ describe("Upload & Tasks API", () => {
     const mod = await import("../index.ts");
     app = mod.app;
     stmt = (await import("./db.ts")).stmt;
+    blockMarkdown = (await import("./routes/tasks.ts")).contentBlockMarkdown;
 
     const res = await app.request("/api/auth/sign-up/email", {
       method: "POST",
@@ -33,6 +35,37 @@ describe("Upload & Tasks API", () => {
     });
     const session = (await sessionResponse.json()) as { user: { id: string } };
     userId = session.user.id;
+  });
+
+  it("preserves analyzed visual and code content when rebuilding markdown", () => {
+    expect(
+      blockMarkdown({
+        type: "chart",
+        img_url: "/files/img/chart.png",
+        content: "Revenue increased by 20%.",
+        chart_caption: ["Quarterly revenue"],
+      }),
+    ).toBe(
+      "![Quarterly revenue](/files/img/chart.png)\n\nRevenue increased by 20%.\n\nQuarterly revenue",
+    );
+    expect(
+      blockMarkdown({
+        type: "code",
+        code_body: "console.log('hello')",
+        code_caption: ["Example"],
+      }),
+    ).toBe("```\nconsole.log('hello')\n```\n\nExample");
+    expect(
+      blockMarkdown({
+        type: "code",
+        code_body: "```js\nconsole.log('fenced')\n```",
+        code_caption: ["Fenced example"],
+      }),
+    ).toBe("```js\nconsole.log('fenced')\n```\n\nFenced example");
+    expect(blockMarkdown({ type: "index", list_items: ["First", "Second"] })).toBe(
+      "- First\n- Second",
+    );
+    expect(blockMarkdown({ type: "text", text: "Section", text_level: 2 })).toBe("## Section");
   });
 
   async function upload(name = "test.pdf", content = "pdf-content"): Promise<string> {
@@ -386,9 +419,12 @@ describe("Upload & Tasks API", () => {
     it("updates content_list", async () => {
       const id = await upload("patch-cl.pdf");
       const block = {
-        type: "text",
-        bbox: [0, 0, 100, 20] as [number, number, number, number],
-        text: "hello",
+        type: "code",
+        code_body: "console.log('hello')",
+        code_caption: ["Example"],
+        page_idx: 0,
+        anchor: "office-bookmark",
+        office_metadata: { source: "docx" },
       };
       const res = await app.request(`/tasks/${id}`, {
         method: "PATCH",
@@ -401,7 +437,7 @@ describe("Upload & Tasks API", () => {
       expect(res.status).toBe(200);
       const task = (await res.json()) as { content_list: (typeof block)[] };
       expect(task.content_list).toHaveLength(1);
-      expect(task.content_list[0]?.text).toBe("hello");
+      expect(task.content_list[0]).toEqual(block);
     });
 
     it("preserves existing fields when partially updating", async () => {

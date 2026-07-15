@@ -3,6 +3,7 @@ import { z } from "zod";
 import { revokeApiKeyAdmin } from "../apikey.ts";
 import { auth } from "../auth.ts";
 import db from "../db.ts";
+import { MINERU_PROTOCOL_VERSION } from "../mineru.ts";
 import { getSystemSettings, SystemSettingsSchema, updateSystemSettings } from "../settings.ts";
 import { getUserId } from "./helpers.ts";
 
@@ -39,15 +40,33 @@ adminApp.post("/api/admin/settings/test", async (c) => {
   const startedAt = performance.now();
 
   try {
-    const response = await fetch(mineru_url, {
+    const response = await fetch(`${mineru_url.replace(/\/+$/, "")}/health`, {
       signal: AbortSignal.timeout(5_000),
     });
     const latency_ms = Math.round(performance.now() - startedAt);
+    const health = (await response.json()) as {
+      status?: string;
+      version?: string;
+      protocol_version?: number;
+      error?: string;
+    };
+    const protocolMatches = health.protocol_version === MINERU_PROTOCOL_VERSION;
+    const ok = response.ok && health.status === "healthy" && protocolMatches;
+    let message: string;
+    if (!response.ok || health.status !== "healthy") {
+      message = health.error || `MineRU health check failed (HTTP ${response.status})`;
+    } else if (!protocolMatches) {
+      message = `Unsupported MineRU protocol ${health.protocol_version ?? "unknown"}; expected ${MINERU_PROTOCOL_VERSION}`;
+    } else {
+      message = `MineRU ${health.version || "unknown"} is healthy (protocol v${health.protocol_version})`;
+    }
     return c.json({
-      ok: true,
+      ok,
       status: response.status,
       latency_ms,
-      message: `MineRU is reachable (HTTP ${response.status})`,
+      message,
+      version: health.version,
+      protocol_version: health.protocol_version,
     });
   } catch {
     return c.json({

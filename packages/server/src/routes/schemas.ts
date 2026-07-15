@@ -13,15 +13,29 @@ export const TaskStatusSchema = z
 export const ContentBlockSchema = z
   .object({
     type: z.string(),
-    bbox: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+    bbox: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
     text: z.string().optional(),
     text_level: z.number().optional(),
+    text_format: z.string().optional(),
+    sub_type: z.string().optional(),
+    content: z.string().optional(),
     page_idx: z.number().optional(),
     img_path: z.string().optional(),
     img_url: z.string().optional(),
     table_body: z.string().optional(),
     list_items: z.array(z.string()).optional(),
+    image_caption: z.array(z.string()).optional(),
+    image_footnote: z.array(z.string()).optional(),
+    table_caption: z.array(z.string()).optional(),
+    table_footnote: z.array(z.string()).optional(),
+    chart_caption: z.array(z.string()).optional(),
+    chart_footnote: z.array(z.string()).optional(),
+    code_body: z.string().optional(),
+    code_caption: z.array(z.string()).optional(),
+    code_footnote: z.array(z.string()).optional(),
+    anchor: z.string().optional(),
   })
+  .passthrough()
   .openapi("ContentBlock");
 
 export const PageSizeSchema = z
@@ -121,7 +135,7 @@ export const UploadRequestSchema = z
     file: z.any(),
   })
   .openapi("UploadRequest", {
-    description: "Upload a PDF, image (PNG/JPG/TIFF/BMP/GIF), DOCX, XLSX, XLS, PPTX, or CSV file.",
+    description: "Upload a PDF, image (PNG/JPG/JP2/WebP/TIFF/BMP/GIF), DOCX, XLSX, or PPTX file.",
   });
 
 export const ApiParseRequestSchema = z

@@ -208,6 +208,7 @@ export function PdfViewer({
                 style={{ pointerEvents: "none" }}
               >
                 {pageBlocks.map((block) => {
+                  if (!block.bbox) return null;
                   const globalIdx = blocks.indexOf(block);
                   const [bx0, by0, bx1, by1] = block.bbox;
                   const sx = overlayW / 1000;

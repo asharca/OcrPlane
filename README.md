@@ -4,14 +4,14 @@
 
 ## 功能特性
 
-- 📄 **多格式支持**：PDF、PNG、JPG、JPEG、TIFF、BMP、GIF
+- 📄 **多格式支持**：PDF、PNG、JPG、JPEG、JP2、WebP、TIFF、BMP、GIF、DOCX、PPTX、XLSX
 - 🚀 **异步 & 同步接口**：支持提交任务后轮询结果，也支持直接同步等待
 - 👤 **用户工作台**：普通用户可通过 Web 上传识别、查看自己的识别记录，并按 API Key 查看调用量与历史
 - 🛡️ **管理员控制台**：统一管理用户角色与封禁状态、全站 API Key、识别任务、MineRU 配置、注册与 Key 配额
 - 🔁 **文件去重缓存**：相同文件（SHA-256 哈希）自动复用已有结果，无需重复解析
 - 📐 **公式 & 表格识别**：可开关的公式、表格结构化提取
-- 📝 **Markdown 输出**：结果以 Markdown 格式返回，图片内联为 Base64
-- 📚 **OpenAPI 文档**：内置 Swagger UI 与 Scalar API Reference
+- 📝 **Markdown 输出**：结果以 Markdown 格式返回，提取图片落盘并通过鉴权 URL 提供
+- 📚 **OpenAPI 文档**：内置 Scalar API Reference 与 OpenAPI JSON
 - 🗄️ **SQLite 持久化**：基于 Bun SQLite，任务记录持久存储
 
 ## 技术栈
@@ -73,7 +73,7 @@ bunx lefthook install
 ### 前置条件
 
 - [Bun](https://bun.sh) >= 1.0
-- 一个已部署的 [MineRU](https://github.com/opendatalab/MinerU) 服务（默认地址 `http://10.0.10.2:8001`）
+- 一个已部署的 [MineRU](https://github.com/opendatalab/MinerU) 服务（当前已验证 MineRU `3.2.1`、`protocol_version=2`，默认地址 `http://10.0.10.2:8001`）
 
 ### 本地开发
 
@@ -128,13 +128,18 @@ bun run dev:web
 | `BETTER_AUTH_URL` | `http://localhost:5173` | Better Auth 对外基础地址 |
 | `CORS_ORIGIN` | `http://localhost:5173` | 允许携带会话的浏览器来源，多个值用逗号分隔 |
 
-MineRU 地址、识别后端、默认语言、解析方式、公式/表格识别、上传大小、注册开关和每用户 Key 上限均在管理员控制台中维护。环境变量 `MINERU_URL` 只作为尚未保存系统配置时的初始回退值。
+MineRU 地址、识别后端、模型服务地址、默认语言、解析方式、公式/表格/图片分析、上传大小、注册开关和每用户 Key 上限均在管理员控制台中维护。环境变量 `MINERU_URL` 只作为尚未保存系统配置时的初始回退值。
+
+OcrPlane 通过 MineRU `/health` 校验 `protocol_version=2`。识别任务不设置客户端总超时，持续跟随 MineRU 的 `pending → processing → completed / failed` 状态。单次网络请求仍有超时保护，并会对网络错误和服务端 5xx 响应重试。
+
+> MineRU 监听 `0.0.0.0` 或 `::` 时，默认禁用 `*-http-client` 后端及 `server_url`。确需使用远程 OpenAI-compatible 模型服务时，须在可信网络中评估 SSRF 风险后，以 `--allow-public-http-client` 启动 MineRU。
+
+> JP2 文件可上传、识别和下载；源文件预览与旋转依赖浏览器和图像运行库支持，OcrPlane 当前不提供跨平台 JP2 预览。
 
 ## API 接口概览
 
 服务启动后可通过以下地址访问 API 文档：
 
-- **Swagger UI**：`http://localhost:3001/swagger`
 - **Scalar API Reference**：`http://localhost:3001/docs`
 - **OpenAPI JSON**：`http://localhost:3001/api/openapi`
 
@@ -239,7 +244,7 @@ OcrPlane/
 │   ├── server/             # 后端服务
 │   │   ├── index.ts        # 入口：Hono 服务器 + 静态文件服务
 │   │   └── src/
-│   │       ├── routes.ts   # 全部 API 路由与 OpenAPI 定义
+│   │       ├── routes/     # 上传、任务、Key、管理员与 OpenAPI 路由
 │   │       ├── mineru.ts   # MineRU 调用与手动旋转
 │   │       └── db.ts       # SQLite 数据库与预编译语句
 │   └── web/                # 前端（React + Vite）

@@ -1,18 +1,23 @@
 import { z } from "@hono/zod-openapi";
 import db, { stmt } from "./db.ts";
 
-const HttpUrlSchema = z
-  .string()
-  .trim()
-  .url()
-  .refine((value) => {
-    const protocol = new URL(value).protocol;
-    return protocol === "http:" || protocol === "https:";
-  }, "MineRU URL must use HTTP or HTTPS")
-  .refine((value) => {
-    const url = new URL(value);
-    return !url.username && !url.password;
-  }, "MineRU URL must not contain credentials");
+function httpUrlSchema(label: string) {
+  return z
+    .string()
+    .trim()
+    .url()
+    .refine((value) => {
+      const protocol = new URL(value).protocol;
+      return protocol === "http:" || protocol === "https:";
+    }, `${label} must use HTTP or HTTPS`)
+    .refine((value) => {
+      const url = new URL(value);
+      return !url.username && !url.password;
+    }, `${label} must not contain credentials`);
+}
+
+const HttpUrlSchema = httpUrlSchema("MineRU URL");
+const ModelServerUrlSchema = httpUrlSchema("Model server URL").nullable().default(null);
 
 export const SystemSettingsSchema = z
   .object({
@@ -23,10 +28,30 @@ export const SystemSettingsSchema = z
       "vlm-http-client",
       "hybrid-http-client",
     ]),
-    lang: z.enum(["ch", "en", "japan", "korean", "latin", "arabic", "cyrillic", "devanagari"]),
+    lang: z.enum([
+      "ch",
+      "ch_lite",
+      "ch_server",
+      "en",
+      "korean",
+      "japan",
+      "chinese_cht",
+      "ta",
+      "te",
+      "ka",
+      "th",
+      "el",
+      "latin",
+      "arabic",
+      "east_slavic",
+      "cyrillic",
+      "devanagari",
+    ]),
     parse_method: z.enum(["auto", "ocr", "txt"]),
     formula_enable: z.boolean(),
     table_enable: z.boolean(),
+    image_analysis: z.boolean().default(true),
+    server_url: ModelServerUrlSchema,
     mineru_url: HttpUrlSchema,
     max_upload_mb: z.number().int().min(1).max(2_048),
     max_keys_per_user: z.number().int().min(1).max(100),
@@ -43,6 +68,8 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   parse_method: "auto",
   formula_enable: true,
   table_enable: true,
+  image_analysis: true,
+  server_url: null,
   mineru_url: process.env.MINERU_URL || "http://10.0.10.2:8001",
   max_upload_mb: 100,
   max_keys_per_user: 5,

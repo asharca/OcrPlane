@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { ContentBlock } from "../../api.ts";
 
 export function useDebounce<T>(value: T, delay: number): T {
   const [debounced, setDebounced] = useState(value);
@@ -96,11 +97,44 @@ export const TYPE_COLORS: Record<string, string> = {
   table: "#22c55e",
   figure: "#a855f7",
   image: "#a855f7",
+  chart: "#8b5cf6",
+  code: "#64748b",
+  equation: "#f59e0b",
   formula: "#f59e0b",
   interline_equation: "#f59e0b",
   list: "#0ea5e9",
+  page_number: "#6b7280",
 };
 
 export function typeColor(type: string): string {
   return TYPE_COLORS[type] || "#6b7280";
+}
+
+export function isVisualBlock(block: ContentBlock): boolean {
+  return block.type === "image" || block.type === "chart";
+}
+
+export function codeBlockMarkdown(codeBody: string): string {
+  const trimmed = codeBody.trim();
+  if (/^(?:```|~~~)/.test(trimmed)) return trimmed;
+  const fence = trimmed.includes("```") ? "````" : "```";
+  return `${fence}\n${trimmed}\n${fence}`;
+}
+
+export function blockSupplementalText(block: ContentBlock): string[] {
+  return [
+    ...new Set(
+      [
+        block.content,
+        ...(block.image_caption ?? []),
+        ...(block.image_footnote ?? []),
+        ...(block.table_caption ?? []),
+        ...(block.table_footnote ?? []),
+        ...(block.chart_caption ?? []),
+        ...(block.chart_footnote ?? []),
+        ...(block.code_caption ?? []),
+        ...(block.code_footnote ?? []),
+      ].filter((value): value is string => Boolean(value?.trim())),
+    ),
+  ];
 }

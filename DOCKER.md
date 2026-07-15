@@ -6,7 +6,7 @@
 
 - [Docker](https://docs.docker.com/get-docker/) >= 24.0
 - [Docker Compose](https://docs.docker.com/compose/install/) >= 2.20（通常随 Docker Desktop 一并安装）
-- 一个已运行的 [MineRU](https://github.com/opendatalab/MinerU) 服务实例
+- 一个已运行的 [MineRU](https://github.com/opendatalab/MinerU) 服务实例（已验证 MineRU 3.2.1、`protocol_version=2`）
 
 ## 目录
 
@@ -60,6 +60,8 @@ docker compose exec ocrplane \
 ```
 
 服务启动后访问 `http://localhost:3001`。MineRU 地址和 OCR 策略在管理员控制台中维护。
+
+管理员控制台的连接测试会访问 MineRU `/health` 并校验 `protocol_version=2`。如需使用 `vlm-http-client` 或 `hybrid-http-client`，还需配置模型服务地址。MineRU 绑定 `0.0.0.0` 或 `::` 时默认拒绝这两种后端；仅在可信网络中评估 SSRF 风险后，使用 `mineru-api --allow-public-http-client ...` 显式启用。
 
 ### 4. 查看日志
 

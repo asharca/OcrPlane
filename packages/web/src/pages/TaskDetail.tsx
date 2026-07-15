@@ -301,8 +301,10 @@ export default function TaskDetail() {
     setEditBlocks((prev) => {
       const next = [...prev];
       const block = { ...next[index] };
-      if (block.type === "list") {
+      if (block.list_items !== undefined) {
         block.list_items = text.split("\n");
+      } else if (block.type === "code") {
+        block.code_body = text;
       } else {
         block.text = text;
       }
@@ -441,7 +443,7 @@ export default function TaskDetail() {
     );
 
   const isProcessing = task.status === "pending" || task.status === "processing";
-  const isImage = /\.(png|jpe?g|gif|bmp|tiff)$/i.test(task.filename);
+  const isImage = /\.(png|jpe?g|webp|gif|bmp|tiff)$/i.test(task.filename);
   const isPdf = /\.pdf$/i.test(task.filename);
   const status = STATUS_CONFIG[task.status] || STATUS_CONFIG.pending;
   const credentialLabel =
@@ -454,7 +456,8 @@ export default function TaskDetail() {
   const pageWidths = task.pages?.map((p) => p.width);
   const pageHeights = task.pages?.map((p) => p.height);
 
-  const fileSrc = `${fileUrl(task.filename)}?v=${fileVersion}`;
+  const fileDownloadUrl = fileUrl(task.filename);
+  const fileSrc = `${fileDownloadUrl}?v=${fileVersion}`;
 
   const sourcePanel = (
     <div className={cn("flex h-full flex-col", isDesktop && "border-r")}>
@@ -502,7 +505,7 @@ export default function TaskDetail() {
           <Tooltip>
             <TooltipTrigger render={<span />}>
               <a
-                href={fileSrc}
+                href={fileDownloadUrl}
                 target="_blank"
                 rel="noreferrer"
                 aria-label="Download source image"
@@ -549,7 +552,7 @@ export default function TaskDetail() {
         ) : (
           <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
             <a
-              href={fileSrc}
+              href={fileDownloadUrl}
               target="_blank"
               rel="noreferrer"
               className="text-primary hover:underline"
@@ -925,7 +928,7 @@ export default function TaskDetail() {
                         <Tooltip>
                           <TooltipTrigger render={<span />}>
                             <a
-                              href={fileSrc}
+                              href={fileDownloadUrl}
                               target="_blank"
                               rel="noreferrer"
                               aria-label="Download source image"
@@ -974,7 +977,7 @@ export default function TaskDetail() {
                       ) : (
                         <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
                           <a
-                            href={fileSrc}
+                            href={fileDownloadUrl}
                             target="_blank"
                             rel="noreferrer"
                             className="text-primary hover:underline"
