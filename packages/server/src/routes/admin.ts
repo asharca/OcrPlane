@@ -1,9 +1,8 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { revokeApiKeyAdmin } from "../apikey.ts";
-import { auth } from "../auth.ts";
+import { auth, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "../auth.ts";
 import db from "../db.ts";
-import { MINERU_PROTOCOL_VERSION } from "../mineru.ts";
 import { getSystemSettings, SystemSettingsSchema, updateSystemSettings } from "../settings.ts";
 import { getUserId } from "./helpers.ts";
 
@@ -40,33 +39,15 @@ adminApp.post("/api/admin/settings/test", async (c) => {
   const startedAt = performance.now();
 
   try {
-    const response = await fetch(`${mineru_url.replace(/\/+$/, "")}/health`, {
+    const response = await fetch(mineru_url, {
       signal: AbortSignal.timeout(5_000),
     });
     const latency_ms = Math.round(performance.now() - startedAt);
-    const health = (await response.json()) as {
-      status?: string;
-      version?: string;
-      protocol_version?: number;
-      error?: string;
-    };
-    const protocolMatches = health.protocol_version === MINERU_PROTOCOL_VERSION;
-    const ok = response.ok && health.status === "healthy" && protocolMatches;
-    let message: string;
-    if (!response.ok || health.status !== "healthy") {
-      message = health.error || `MineRU health check failed (HTTP ${response.status})`;
-    } else if (!protocolMatches) {
-      message = `Unsupported MineRU protocol ${health.protocol_version ?? "unknown"}; expected ${MINERU_PROTOCOL_VERSION}`;
-    } else {
-      message = `MineRU ${health.version || "unknown"} is healthy (protocol v${health.protocol_version})`;
-    }
     return c.json({
-      ok,
+      ok: true,
       status: response.status,
       latency_ms,
-      message,
-      version: health.version,
-      protocol_version: health.protocol_version,
+      message: `MineRU is reachable (HTTP ${response.status})`,
     });
   } catch {
     return c.json({
@@ -208,6 +189,42 @@ adminApp.patch("/api/admin/users/:id", async (c) => {
   const user = findAdminUser(targetId);
   if (!user) return c.json({ error: "User not found" }, 404);
   return c.json({ user });
+});
+
+const AdminPasswordResetSchema = z
+  .object({
+    new_password: z.string().min(MIN_PASSWORD_LENGTH).max(MAX_PASSWORD_LENGTH),
+  })
+  .strict();
+
+adminApp.post("/api/admin/users/:id/reset-password", async (c) => {
+  let input: unknown;
+  try {
+    input = await c.req.json();
+  } catch {
+    return c.json({ error: "Invalid JSON body" }, 400);
+  }
+  const parsed = AdminPasswordResetSchema.safeParse(input);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: `Password must be between ${MIN_PASSWORD_LENGTH} and ${MAX_PASSWORD_LENGTH} characters`,
+      },
+      400,
+    );
+  }
+
+  const targetId = c.req.param("id");
+  if (!findAdminUser(targetId)) return c.json({ error: "User not found" }, 404);
+
+  const headers = c.req.raw.headers;
+  await auth.api.setUserPassword({
+    headers,
+    body: { userId: targetId, newPassword: parsed.data.new_password },
+  });
+  await auth.api.revokeUserSessions({ headers, body: { userId: targetId } });
+
+  return c.json({ message: "Password reset" });
 });
 
 adminApp.get("/api/admin/api-keys", (c) => {

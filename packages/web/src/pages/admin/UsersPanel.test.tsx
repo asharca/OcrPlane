@@ -6,6 +6,7 @@ import { UsersPanel } from "./UsersPanel";
 
 const api = vi.hoisted(() => ({
   getAdminUsers: vi.fn(),
+  resetAdminUserPassword: vi.fn(),
   updateAdminUser: vi.fn(),
 }));
 
@@ -34,6 +35,7 @@ describe("UsersPanel", () => {
   beforeEach(() => {
     auth.user.id = "admin-self";
     api.getAdminUsers.mockReset().mockResolvedValue({ users: [regularUser], total: 1 });
+    api.resetAdminUserPassword.mockReset().mockResolvedValue(undefined);
     api.updateAdminUser.mockReset();
   });
 
@@ -101,5 +103,46 @@ describe("UsersPanel", () => {
     await user.click(screen.getByRole("button", { name: "Banned" }));
     expect(screen.queryByText("operator@example.com")).not.toBeInTheDocument();
     expect(screen.getAllByText("banned@example.com").length).toBeGreaterThan(0);
+  });
+
+  it("resets a user's password after confirming it", async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <UsersPanel />
+      </MemoryRouter>,
+    );
+
+    expect((await screen.findAllByText("operator@example.com")).length).toBeGreaterThan(0);
+    await user.click(screen.getAllByRole("button", { name: "Manage operator@example.com" })[0]);
+    await user.click(await screen.findByText("Reset password"));
+    await user.type(screen.getByLabelText("New password"), "new-password-456");
+    await user.type(screen.getByLabelText("Confirm password"), "new-password-456");
+    await user.click(screen.getByRole("button", { name: "Reset password" }));
+
+    await waitFor(() =>
+      expect(api.resetAdminUserPassword).toHaveBeenCalledWith("user-1", "new-password-456"),
+    );
+    expect(await screen.findByText("Password reset for operator@example.com")).toBeInTheDocument();
+  });
+
+  it("keeps the reset dialog open when password confirmation does not match", async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <UsersPanel />
+      </MemoryRouter>,
+    );
+
+    expect((await screen.findAllByText("operator@example.com")).length).toBeGreaterThan(0);
+    await user.click(screen.getAllByRole("button", { name: "Manage operator@example.com" })[0]);
+    await user.click(await screen.findByText("Reset password"));
+    await user.type(screen.getByLabelText("New password"), "new-password-456");
+    await user.type(screen.getByLabelText("Confirm password"), "different-password");
+    await user.click(screen.getByRole("button", { name: "Reset password" }));
+
+    expect(await screen.findByText("Passwords do not match")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Reset password" })).toBeInTheDocument();
+    expect(api.resetAdminUserPassword).not.toHaveBeenCalled();
   });
 });

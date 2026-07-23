@@ -2,27 +2,14 @@ import type { AdminSettings } from "./settings.ts";
 
 export interface ContentBlock {
   type: string;
-  bbox?: [number, number, number, number];
+  bbox: [number, number, number, number];
   text?: string;
   text_level?: number;
-  text_format?: string;
-  sub_type?: string;
-  content?: string;
   page_idx?: number;
   img_path?: string;
   img_url?: string;
   table_body?: string;
   list_items?: string[];
-  image_caption?: string[];
-  image_footnote?: string[];
-  table_caption?: string[];
-  table_footnote?: string[];
-  chart_caption?: string[];
-  chart_footnote?: string[];
-  code_body?: string;
-  code_caption?: string[];
-  code_footnote?: string[];
-  anchor?: string;
 }
 
 export interface PageSize {
@@ -217,8 +204,6 @@ export interface AdminSettingsTestResult {
   status: number;
   latency_ms: number;
   message: string;
-  version?: string;
-  protocol_version?: number;
 }
 
 export interface AdminOverview {
@@ -302,6 +287,15 @@ export async function updateAdminUser(
   });
   const result = await expectJson<{ user: AdminUser }>(res);
   return result.user;
+}
+
+export async function resetAdminUserPassword(id: string, newPassword: string): Promise<void> {
+  const res = await apiFetch(`/api/admin/users/${id}/reset-password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ new_password: newPassword }),
+  });
+  await expectJson<{ message: string }>(res);
 }
 
 export async function getAdminApiKeys(): Promise<AdminApiKeysResponse> {
