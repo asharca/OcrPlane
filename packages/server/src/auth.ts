@@ -2,6 +2,9 @@ import { betterAuth } from "better-auth";
 import { admin } from "better-auth/plugins";
 import db from "./db.ts";
 
+export const MIN_PASSWORD_LENGTH = 8;
+export const MAX_PASSWORD_LENGTH = 128;
+
 const secret = process.env.BETTER_AUTH_SECRET;
 if (process.env.NODE_ENV === "production" && !secret) {
   throw new Error("BETTER_AUTH_SECRET is required in production");
@@ -17,6 +20,8 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     autoSignIn: true,
+    minPasswordLength: MIN_PASSWORD_LENGTH,
+    maxPasswordLength: MAX_PASSWORD_LENGTH,
   },
   advanced: {
     cookiePrefix: "better-auth",

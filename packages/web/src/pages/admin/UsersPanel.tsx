@@ -5,15 +5,16 @@ import {
   KeyRound,
   MoreHorizontal,
   RefreshCw,
+  RotateCcwKey,
   Search,
   ShieldCheck,
   ShieldOff,
   UserRound,
   Users,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { type AdminUser, getAdminUsers, updateAdminUser } from "@/api";
+import { type AdminUser, getAdminUsers, resetAdminUserPassword, updateAdminUser } from "@/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -34,6 +35,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
+import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { LoadingSkeleton } from "@/components/ui/loading-skeleton";
 import {
@@ -120,9 +122,11 @@ function userAction(user: AdminUser, kind: "role" | "ban"): PendingAction {
 function UserActions({
   user,
   onAction,
+  onResetPassword,
 }: {
   user: AdminUser;
   onAction: (action: PendingAction) => void;
+  onResetPassword: (user: AdminUser) => void;
 }) {
   return (
     <DropdownMenu>
@@ -133,6 +137,11 @@ function UserActions({
         <MoreHorizontal />
       </DropdownMenuTrigger>
       <DropdownMenuContent>
+        <DropdownMenuItem onClick={() => onResetPassword(user)}>
+          <RotateCcwKey />
+          Reset password
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => onAction(userAction(user, "role"))}>
           {user.role === "admin" ? <ShieldOff /> : <ShieldCheck />}
           {user.role === "admin" ? "Set as user" : "Make administrator"}
@@ -150,6 +159,112 @@ function UserActions({
   );
 }
 
+function PasswordResetDialog({
+  user,
+  onClose,
+  onSuccess,
+}: {
+  user: AdminUser | null;
+  onClose: () => void;
+  onSuccess: (user: AdminUser) => void;
+}) {
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const close = () => {
+    if (submitting) return;
+    setNewPassword("");
+    setConfirmation("");
+    setError("");
+    onClose();
+  };
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!user) return;
+    if (newPassword.length < 8) {
+      setError("Password must be at least 8 characters");
+      return;
+    }
+    if (newPassword !== confirmation) {
+      setError("Passwords do not match");
+      return;
+    }
+
+    setSubmitting(true);
+    setError("");
+    try {
+      await resetAdminUserPassword(user.id, newPassword);
+      onSuccess(user);
+      setNewPassword("");
+      setConfirmation("");
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to reset password");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog open={Boolean(user)} onOpenChange={(open) => !open && close()}>
+      <DialogContent>
+        <form onSubmit={(event) => void submit(event)} className="contents">
+          <DialogHeader>
+            <DialogTitle>Reset password</DialogTitle>
+            <DialogDescription>
+              Set a new password for {user?.email}. Their active web sessions will be signed out.
+            </DialogDescription>
+          </DialogHeader>
+          {error && (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+          <div className="space-y-4">
+            <FormField label="New password" htmlFor="admin-new-password">
+              <Input
+                id="admin-new-password"
+                type="password"
+                autoComplete="new-password"
+                minLength={8}
+                maxLength={128}
+                required
+                value={newPassword}
+                onChange={(event) => setNewPassword(event.target.value)}
+                disabled={submitting}
+              />
+            </FormField>
+            <FormField label="Confirm password" htmlFor="admin-confirm-password">
+              <Input
+                id="admin-confirm-password"
+                type="password"
+                autoComplete="new-password"
+                minLength={8}
+                maxLength={128}
+                required
+                value={confirmation}
+                onChange={(event) => setConfirmation(event.target.value)}
+                disabled={submitting}
+              />
+            </FormField>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={close} disabled={submitting}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={submitting}>
+              Reset password
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function UsersPanel() {
   const { user: currentUser } = useAuth();
   const [users, setUsers] = useState<AdminUser[]>([]);
@@ -160,11 +275,14 @@ export function UsersPanel() {
   const [role, setRole] = useState<RoleFilter>("all");
   const [status, setStatus] = useState<StatusFilter>("all");
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
+  const [passwordTarget, setPasswordTarget] = useState<AdminUser | null>(null);
   const [updating, setUpdating] = useState(false);
+  const [notice, setNotice] = useState("");
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
     setError("");
+    setNotice("");
     try {
       const result = await getAdminUsers();
       setUsers(result.users);
@@ -199,6 +317,7 @@ export function UsersPanel() {
       const updated = await updateAdminUser(pendingAction.user.id, pendingAction.updates);
       setUsers((current) => current.map((user) => (user.id === updated.id ? updated : user)));
       setPendingAction(null);
+      setNotice("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update user");
       setPendingAction(null);
@@ -293,6 +412,12 @@ export function UsersPanel() {
         </Alert>
       )}
 
+      {notice && (
+        <Alert>
+          <AlertDescription>{notice}</AlertDescription>
+        </Alert>
+      )}
+
       {filtered.length === 0 ? (
         <EmptyState
           icon={Users}
@@ -350,7 +475,11 @@ export function UsersPanel() {
                           <ExternalLink />
                         </Link>
                         {user.id !== currentUser?.id && (
-                          <UserActions user={user} onAction={setPendingAction} />
+                          <UserActions
+                            user={user}
+                            onAction={setPendingAction}
+                            onResetPassword={setPasswordTarget}
+                          />
                         )}
                       </div>
                     </TableCell>
@@ -391,7 +520,11 @@ export function UsersPanel() {
                     View tasks
                   </Link>
                   {user.id !== currentUser?.id && (
-                    <UserActions user={user} onAction={setPendingAction} />
+                    <UserActions
+                      user={user}
+                      onAction={setPendingAction}
+                      onResetPassword={setPasswordTarget}
+                    />
                   )}
                 </div>
               </article>
@@ -423,6 +556,14 @@ export function UsersPanel() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <PasswordResetDialog
+        user={passwordTarget}
+        onClose={() => setPasswordTarget(null)}
+        onSuccess={(user) => {
+          setError("");
+          setNotice(`Password reset for ${user.email}`);
+        }}
+      />
     </div>
   );
 }

@@ -129,6 +129,13 @@ describe("Administrator user and API key management", () => {
         })
       ).status,
     ).toBe(200);
+
+    const passwordReset = await app.request(`/api/admin/users/${admin.id}/reset-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...cookieHeader(target.cookie) },
+      body: JSON.stringify({ new_password: "unauthorized-password" }),
+    });
+    expect(passwordReset.status).toBe(403);
   });
 
   it("does not expose Better Auth administrator endpoints over HTTP", async () => {
@@ -297,5 +304,43 @@ describe("Administrator user and API key management", () => {
         })
       ).status,
     ).toBe(200);
+  });
+
+  it("resets a user's password and revokes their existing sessions", async () => {
+    const passwordTarget = await register("password-reset-target");
+    const newPassword = "new-password-456";
+
+    const response = await app.request(`/api/admin/users/${passwordTarget.id}/reset-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...cookieHeader(admin.cookie) },
+      body: JSON.stringify({ new_password: newPassword }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ message: "Password reset" });
+    expect(
+      (await app.request("/tasks", { headers: cookieHeader(passwordTarget.cookie) })).status,
+    ).toBe(401);
+
+    const oldPasswordSignIn = await app.request("/api/auth/sign-in/email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: passwordTarget.email, password: passwordTarget.password }),
+    });
+    expect(oldPasswordSignIn.status).toBe(401);
+    expect(await signIn(passwordTarget.email, newPassword)).toBeTruthy();
+
+    const tooShort = await app.request(`/api/admin/users/${passwordTarget.id}/reset-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...cookieHeader(admin.cookie) },
+      body: JSON.stringify({ new_password: "short" }),
+    });
+    expect(tooShort.status).toBe(400);
+
+    const missing = await app.request("/api/admin/users/missing-user/reset-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...cookieHeader(admin.cookie) },
+      body: JSON.stringify({ new_password: newPassword }),
+    });
+    expect(missing.status).toBe(404);
   });
 });
