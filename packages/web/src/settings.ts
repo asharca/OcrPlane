@@ -114,10 +114,16 @@ export interface AdminSettings extends OcrSettings {
   ocr_provider: OcrProvider;
   unlimited_ocr_url: string;
   unlimited_ocr_model: string;
+  unlimited_ocr_api_key_configured: boolean;
   max_upload_mb: number;
   max_keys_per_user: number;
   registration_enabled: boolean;
 }
+
+export type AdminSettingsUpdate = Omit<AdminSettings, "unlimited_ocr_api_key_configured"> & {
+  unlimited_ocr_api_key?: string;
+  clear_unlimited_ocr_api_key?: boolean;
+};
 
 export const DEFAULTS: OcrSettings = {
   backend: "hybrid-auto-engine",
@@ -135,6 +141,7 @@ export const ADMIN_DEFAULTS: AdminSettings = {
   ocr_provider: "mineru",
   unlimited_ocr_url: "http://127.0.0.1:8000/v1",
   unlimited_ocr_model: "baidu/Unlimited-OCR",
+  unlimited_ocr_api_key_configured: false,
   max_upload_mb: 100,
   max_keys_per_user: 5,
   registration_enabled: true,

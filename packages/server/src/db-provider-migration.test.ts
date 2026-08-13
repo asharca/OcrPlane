@@ -133,6 +133,12 @@ describe("OCR provider database migration", () => {
     expect(taskColumns.map((column) => column.name)).toEqual(
       expect.arrayContaining(["start_page_id", "end_page_id"]),
     );
+    expect(
+      migratedDb
+        .prepare("PRAGMA table_info(system_secrets)")
+        .all()
+        .map((column) => (column as { name: string }).name),
+    ).toEqual(expect.arrayContaining(["name", "value", "updated_at", "updated_by"]));
     migratedDb.close();
   });
 });

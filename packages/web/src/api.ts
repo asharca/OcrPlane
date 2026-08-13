@@ -1,4 +1,4 @@
-import type { AdminSettings, OcrProvider } from "./settings.ts";
+import type { AdminSettings, AdminSettingsUpdate, OcrProvider } from "./settings.ts";
 
 export interface ContentBlock {
   type: string;
@@ -296,7 +296,7 @@ export async function getAdminSettings(): Promise<AdminSettings> {
   return expectJson(res);
 }
 
-export async function updateAdminSettings(settings: AdminSettings): Promise<AdminSettings> {
+export async function updateAdminSettings(settings: AdminSettingsUpdate): Promise<AdminSettings> {
   const res = await apiFetch("/api/admin/settings", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },

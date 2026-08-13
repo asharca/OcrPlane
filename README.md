@@ -125,7 +125,7 @@ bun run dev:web
 | `MINERU_URL` | `http://10.0.10.2:8001` | MineRU 服务地址 |
 | `UNLIMITED_OCR_URL` | `http://127.0.0.1:8000/v1` | 本地 Unlimited-OCR OpenAI-compatible vLLM 服务地址 |
 | `UNLIMITED_OCR_MODEL` | `baidu/Unlimited-OCR` | vLLM 暴露的 Unlimited-OCR 模型名 |
-| `UNLIMITED_OCR_API_KEY` | 空 | 可选的本地 vLLM Bearer Token；仅从环境变量读取，不通过管理 API 返回 |
+| `UNLIMITED_OCR_API_KEY` | 空 | 可选的 vLLM Bearer Token 兼容回退；管理员控制台保存的密钥优先 |
 | `UNLIMITED_OCR_MAX_*` | 见 `.env.example` | PDF、图片、响应大小与并发资源保护；提高上限会增加资源压力 |
 | `DB_PATH` | `./data/ocr.db` | SQLite 数据库文件路径 |
 | `PORT` | `3001` | 后端监听端口 |
@@ -134,7 +134,9 @@ bun run dev:web
 | `BETTER_AUTH_URL` | `http://localhost:5173` | Better Auth 对外基础地址 |
 | `CORS_ORIGIN` | `http://localhost:5173` | 允许携带会话的浏览器来源，多个值用逗号分隔 |
 
-OCR 服务地址、可用模型默认值及通用识别选项由管理员在控制台维护；可选的 Unlimited-OCR Bearer Token 仅通过服务器环境变量 `UNLIMITED_OCR_API_KEY` 配置。用户只会看到非敏感的 Provider/模型目录，并可逐任务覆盖默认 Provider/模型；endpoint 和服务密钥不会通过普通用户接口返回，也不能由上传请求覆盖。`MINERU_URL`、`UNLIMITED_OCR_URL` 和 `UNLIMITED_OCR_MODEL` 只用于初始化尚未保存的系统配置；管理员已保存的设置优先，修改环境变量不会覆盖数据库中的设置。
+OCR 服务地址、可用模型默认值、通用识别选项和 Unlimited-OCR Bearer Token 均可由管理员在控制台维护。密钥是 write-only 设置：前端只显示是否已配置，管理 API、普通用户接口、任务和日志均不会回显原文；`UNLIMITED_OCR_API_KEY` 仅作为未保存控制台密钥时的兼容回退。用户只会看到非敏感的 Provider/模型目录，并可逐任务覆盖默认 Provider/模型；endpoint 和服务密钥不能由上传请求覆盖。`MINERU_URL`、`UNLIMITED_OCR_URL` 和 `UNLIMITED_OCR_MODEL` 只用于初始化尚未保存的系统配置；管理员已保存的设置优先，修改环境变量不会覆盖数据库中的设置。
+
+控制台保存的服务密钥使用由 `BETTER_AUTH_SECRET` 派生的 AES-256-GCM 密钥加密，并位于 SQLite 的独立凭据记录中。必须在备份恢复和日常升级中保留同一个 `BETTER_AUTH_SECRET`；更换后需在控制台重新录入 Unlimited-OCR 密钥。删除控制台密钥后，如环境中仍设置了 `UNLIMITED_OCR_API_KEY`，环境回退会继续生效。
 
 OcrPlane 通过 MineRU `/health` 校验 `protocol_version=2`。识别任务不设置客户端总超时，持续跟随 MineRU 的 `pending → processing → completed / failed` 状态。单次网络请求仍有超时保护，并会对网络错误和服务端 5xx 响应重试。
 
@@ -176,6 +178,7 @@ Apple Silicon Mac 不能运行上述 CUDA 容器。仓库另提供实验性的
 - 数据库迁移是 additive migration，只新增任务 Provider、模型、缓存指纹和 API 页范围来源字段，不删除旧列或旧任务。
 - 新版本可读取旧设置并继续默认使用 MineRU；但新版本保存设置后，旧版本会因无法识别新增的严格 settings 字段而不能直接读取。需要回滚应用时，请同时恢复升级前的数据库备份。
 - OCR 缓存现在包含 Provider 与识别配置指纹。升级后，相同文件在对应新指纹下首次提交会 cache miss 并重新识别；旧缓存和任务记录不会被删除。
+- API Key 控制台配置会新增独立的 `system_secrets` 表，不修改旧 settings JSON。旧版应用会忽略该表；如回滚旧镜像又要访问受保护的 Unlimited-OCR，请临时恢复 `UNLIMITED_OCR_API_KEY` 环境变量。
 - 全量 Re-OCR 会覆盖任务现有识别结果；执行前如需保留旧结果，请先另行导出或备份。
 - 手动旋转会直接修改 OcrPlane 保存的源文件，这是已有行为，并非本次多 Provider 更新新增的行为。
 
@@ -199,7 +202,7 @@ ocr_provider=unlimited-ocr-vllm   # 可选；不传则使用系统默认
 ocr_model=baidu/Unlimited-OCR     # 可选；必须与所选 Provider 兼容
 ```
 
-服务地址由管理员统一配置，可选的 Unlimited-OCR 服务密钥由服务器环境变量提供；Provider/模型可由当前用户逐任务选择。返回任务 ID 后，可通过 `GET /tasks/{id}` 轮询结果。
+服务地址和可选的 Unlimited-OCR 服务密钥由管理员统一配置，环境变量可作为密钥兼容回退；Provider/模型可由当前用户逐任务选择。返回任务 ID 后，可通过 `GET /tasks/{id}` 轮询结果。
 
 #### 查询可选 OCR Provider 与默认模型
 

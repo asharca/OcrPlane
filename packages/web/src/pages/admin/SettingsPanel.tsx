@@ -25,6 +25,7 @@ import { useI18n } from "@/contexts/I18nContext";
 import { cn } from "@/lib/utils";
 import {
   type AdminSettings,
+  type AdminSettingsUpdate,
   BACKENDS,
   LANGS,
   localizedOptionLabel,
@@ -54,7 +55,7 @@ function SettingRow({ id, label, description, children }: SettingRowProps) {
   );
 }
 
-function validate(settings: AdminSettings, t: ReturnType<typeof useI18n>["t"]): string {
+function validate(settings: AdminSettingsUpdate, t: ReturnType<typeof useI18n>["t"]): string {
   for (const [providerName, providerUrl, required] of [
     ["MineRU", settings.mineru_url, true],
     ["Unlimited-OCR", settings.unlimited_ocr_url, true],
@@ -103,6 +104,8 @@ export function SettingsPanel() {
   const [testResults, setTestResults] = useState<
     Partial<Record<OcrProvider, AdminSettingsTestResult>>
   >({});
+  const [unlimitedOcrApiKey, setUnlimitedOcrApiKey] = useState("");
+  const [clearUnlimitedOcrApiKey, setClearUnlimitedOcrApiKey] = useState(false);
 
   const loadSettings = useCallback(async () => {
     setLoading(true);
@@ -111,6 +114,8 @@ export function SettingsPanel() {
       const next = await getAdminSettings();
       setSaved(next);
       setDraft(next);
+      setUnlimitedOcrApiKey("");
+      setClearUnlimitedOcrApiKey(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "");
     } finally {
@@ -129,8 +134,15 @@ export function SettingsPanel() {
   }, [savedNotice]);
 
   const dirty = useMemo(
-    () => Boolean(saved && draft && JSON.stringify(saved) !== JSON.stringify(draft)),
-    [draft, saved],
+    () =>
+      Boolean(
+        saved &&
+          draft &&
+          (JSON.stringify(saved) !== JSON.stringify(draft) ||
+            unlimitedOcrApiKey ||
+            clearUnlimitedOcrApiKey),
+      ),
+    [clearUnlimitedOcrApiKey, draft, saved, unlimitedOcrApiKey],
   );
 
   const setField = <K extends keyof AdminSettings>(key: K, value: AdminSettings[K]) => {
@@ -142,12 +154,26 @@ export function SettingsPanel() {
   const handleSave = async (event: FormEvent) => {
     event.preventDefault();
     if (!draft) return;
-    const normalized = {
-      ...draft,
+    const normalized: AdminSettingsUpdate = {
+      ocr_provider: draft.ocr_provider,
+      backend: draft.backend,
+      lang: draft.lang,
+      parse_method: draft.parse_method,
+      formula_enable: draft.formula_enable,
+      table_enable: draft.table_enable,
+      image_analysis: draft.image_analysis,
       mineru_url: draft.mineru_url.trim(),
       server_url: draft.backend.endsWith("-http-client") ? draft.server_url?.trim() || null : null,
       unlimited_ocr_url: draft.unlimited_ocr_url.trim(),
       unlimited_ocr_model: draft.unlimited_ocr_model.trim(),
+      max_upload_mb: draft.max_upload_mb,
+      max_keys_per_user: draft.max_keys_per_user,
+      registration_enabled: draft.registration_enabled,
+      ...(clearUnlimitedOcrApiKey
+        ? { clear_unlimited_ocr_api_key: true }
+        : unlimitedOcrApiKey
+          ? { unlimited_ocr_api_key: unlimitedOcrApiKey }
+          : {}),
     };
     const validationError = validate(normalized, t);
     if (validationError) {
@@ -160,6 +186,8 @@ export function SettingsPanel() {
       const next = await updateAdminSettings(normalized);
       setSaved(next);
       setDraft(next);
+      setUnlimitedOcrApiKey("");
+      setClearUnlimitedOcrApiKey(false);
       setSavedNotice(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("settings.saveFailed"));
@@ -224,6 +252,8 @@ export function SettingsPanel() {
             variant="outline"
             onClick={() => {
               setDraft(saved);
+              setUnlimitedOcrApiKey("");
+              setClearUnlimitedOcrApiKey(false);
               setError("");
               setTestResults({});
             }}
@@ -390,6 +420,57 @@ export function SettingsPanel() {
             onChange={(event) => setField("unlimited_ocr_model", event.target.value)}
             placeholder="baidu/Unlimited-OCR"
           />
+        </SettingRow>
+        <SettingRow
+          id="unlimited-ocr-api-key"
+          label={t("settings.unlimitedApiKey")}
+          description={t("settings.unlimitedApiKeyDescription")}
+        >
+          <div className="space-y-2">
+            <Input
+              id="unlimited-ocr-api-key"
+              type="password"
+              autoComplete="new-password"
+              value={unlimitedOcrApiKey}
+              onChange={(event) => {
+                setUnlimitedOcrApiKey(event.target.value);
+                setClearUnlimitedOcrApiKey(false);
+                setError("");
+                setTestResults({});
+              }}
+              placeholder={t(
+                draft.unlimited_ocr_api_key_configured
+                  ? "settings.unlimitedApiKeyReplace"
+                  : "settings.unlimitedApiKeyEnter",
+              )}
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-muted-foreground" role="status">
+                {clearUnlimitedOcrApiKey
+                  ? t("settings.unlimitedApiKeyPendingClear")
+                  : draft.unlimited_ocr_api_key_configured
+                    ? t("settings.unlimitedApiKeyConfigured")
+                    : t("settings.unlimitedApiKeyNotConfigured")}
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                disabled={!draft.unlimited_ocr_api_key_configured || clearUnlimitedOcrApiKey}
+                onClick={() => {
+                  setUnlimitedOcrApiKey("");
+                  setClearUnlimitedOcrApiKey(true);
+                  setError("");
+                  setTestResults({});
+                }}
+              >
+                {t("settings.unlimitedApiKeyClear")}
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {t("settings.unlimitedApiKeyClearHint")}
+            </p>
+          </div>
         </SettingRow>
       </section>
 

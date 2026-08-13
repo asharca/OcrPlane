@@ -146,6 +146,15 @@ runMigration(
    )`,
 );
 runMigration(
+  "system_secrets",
+  `CREATE TABLE IF NOT EXISTS system_secrets (
+     name       TEXT PRIMARY KEY,
+     value      TEXT NOT NULL,
+     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+     updated_by TEXT
+   )`,
+);
+runMigration(
   "add_config_version",
   "ALTER TABLE tasks ADD COLUMN config_version INTEGER NOT NULL DEFAULT 1",
 );
@@ -342,6 +351,14 @@ export const stmt = {
      SET settings = $settings, version = version + 1, updated_at = datetime('now'), updated_by = $updated_by
      WHERE id = 1`,
   ),
+  getSystemSecret: db.prepare(`SELECT value FROM system_secrets WHERE name = ?1`),
+  upsertSystemSecret: db.prepare(
+    `INSERT INTO system_secrets (name, value, updated_at, updated_by)
+     VALUES ($name, $value, datetime('now'), $updated_by)
+     ON CONFLICT(name) DO UPDATE SET
+       value = $value, updated_at = datetime('now'), updated_by = $updated_by`,
+  ),
+  deleteSystemSecret: db.prepare(`DELETE FROM system_secrets WHERE name = ?1`),
 };
 
 export default db;
