@@ -25,9 +25,27 @@ const settings = {
   mineru_url: "http://127.0.0.1:8001",
   unlimited_ocr_url: "http://127.0.0.1:8000/v1",
   unlimited_ocr_model: "baidu/Unlimited-OCR",
+  unlimited_ocr_api_key_configured: true,
   max_upload_mb: 50,
   max_keys_per_user: 5,
   registration_enabled: true,
+};
+
+const writableSettings = {
+  ocr_provider: settings.ocr_provider,
+  backend: settings.backend,
+  lang: settings.lang,
+  parse_method: settings.parse_method,
+  formula_enable: settings.formula_enable,
+  table_enable: settings.table_enable,
+  image_analysis: settings.image_analysis,
+  server_url: settings.server_url,
+  mineru_url: settings.mineru_url,
+  unlimited_ocr_url: settings.unlimited_ocr_url,
+  unlimited_ocr_model: settings.unlimited_ocr_model,
+  max_upload_mb: settings.max_upload_mb,
+  max_keys_per_user: settings.max_keys_per_user,
+  registration_enabled: settings.registration_enabled,
 };
 
 describe("SettingsPanel", () => {
@@ -53,7 +71,7 @@ describe("SettingsPanel", () => {
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() =>
       expect(api.updateAdminSettings).toHaveBeenCalledWith({
-        ...settings,
+        ...writableSettings,
         mineru_url: "http://mineru.internal:8001",
       }),
     );
@@ -76,7 +94,8 @@ describe("SettingsPanel", () => {
 
     await waitFor(() =>
       expect(api.updateAdminSettings).toHaveBeenCalledWith({
-        ...httpSettings,
+        ...writableSettings,
+        backend: "hybrid-http-client",
         image_analysis: false,
         server_url: "http://model.internal:30000/v1",
       }),
@@ -102,7 +121,7 @@ describe("SettingsPanel", () => {
 
     await waitFor(() =>
       expect(api.updateAdminSettings).toHaveBeenCalledWith({
-        ...settings,
+        ...writableSettings,
         backend: "hybrid-auto-engine",
         server_url: null,
       }),
@@ -133,12 +152,88 @@ describe("SettingsPanel", () => {
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() =>
       expect(api.updateAdminSettings).toHaveBeenCalledWith({
-        ...settings,
+        ...writableSettings,
         ocr_provider: "unlimited-ocr-vllm",
         unlimited_ocr_url: "http://ocr-gpu.internal:8000/v1",
         unlimited_ocr_model: "Unlimited-OCR",
       }),
     );
+  });
+
+  it("saves a new Unlimited-OCR API key without ever filling it from the server", async () => {
+    const user = userEvent.setup();
+    api.getAdminSettings.mockResolvedValueOnce({
+      ...settings,
+      unlimited_ocr_api_key: "saved-secret",
+    });
+    render(<SettingsPanel />);
+
+    const apiKey = await screen.findByLabelText("Unlimited-OCR API key");
+    expect(apiKey).toHaveAttribute("type", "password");
+    expect(apiKey).toHaveValue("");
+    expect(screen.getByText("Configured")).toBeVisible();
+    expect(screen.queryByDisplayValue("saved-secret")).not.toBeInTheDocument();
+
+    await user.type(apiKey, "new-secret");
+    expect(screen.getAllByRole("button", { name: "Test" })[1]).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(api.updateAdminSettings).toHaveBeenCalledWith({
+        ...writableSettings,
+        unlimited_ocr_api_key: "new-secret",
+      }),
+    );
+    expect(apiKey).toHaveValue("");
+    expect(screen.queryByDisplayValue("new-secret")).not.toBeInTheDocument();
+
+    api.testAdminSettings.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      latency_ms: 12,
+      message: "reachable",
+    });
+    await user.click(screen.getAllByRole("button", { name: "Test" })[1]);
+    await waitFor(() => expect(api.testAdminSettings).toHaveBeenCalledWith("unlimited-ocr-vllm"));
+  });
+
+  it("preserves the saved API key when its empty password field is submitted", async () => {
+    const user = userEvent.setup();
+    render(<SettingsPanel />);
+
+    expect(await screen.findByLabelText("Unlimited-OCR API key")).toHaveValue("");
+    const endpoint = screen.getByLabelText("MineRU endpoint");
+    await user.clear(endpoint);
+    await user.type(endpoint, "http://mineru-new.internal:8001");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(api.updateAdminSettings).toHaveBeenCalled());
+    const payload = api.updateAdminSettings.mock.calls[0][0];
+    expect(payload).not.toHaveProperty("unlimited_ocr_api_key");
+    expect(payload).not.toHaveProperty("clear_unlimited_ocr_api_key");
+    expect(payload).not.toHaveProperty("unlimited_ocr_api_key_configured");
+  });
+
+  it("clears the saved API key only after the administrator saves the explicit action", async () => {
+    const user = userEvent.setup();
+    api.updateAdminSettings.mockResolvedValueOnce({
+      ...settings,
+      unlimited_ocr_api_key_configured: false,
+    });
+    render(<SettingsPanel />);
+
+    await user.click(await screen.findByRole("button", { name: "Clear saved key" }));
+    expect(screen.getByText(/will be cleared when changes are saved/)).toBeVisible();
+    expect(api.updateAdminSettings).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(api.updateAdminSettings).toHaveBeenCalledWith({
+        ...writableSettings,
+        clear_unlimited_ocr_api_key: true,
+      }),
+    );
+    expect(screen.getByText("Not configured")).toBeVisible();
   });
 
   it("validates the selected provider URL before saving", async () => {

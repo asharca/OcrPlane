@@ -219,6 +219,26 @@ describe("UnlimitedOcrVllmProvider", () => {
     ).rejects.toThrow("no choices");
   });
 
+  it("does not expose an upstream error body that may contain credentials", async () => {
+    const secret = "upstream-echoed-secret";
+    const provider = new UnlimitedOcrVllmProvider(
+      { baseUrl: "http://ocr.local", apiKey: secret },
+      {
+        fetch: async () => new Response(`Invalid bearer token: ${secret}`, { status: 401 }),
+        prepareImage: async () => ({ dataUrl: "data:image/png;base64,eA==", width: 1, height: 1 }),
+      },
+    );
+
+    try {
+      await provider.parse({ filePath: "/tmp/input.png", originalName: "input.png" });
+      throw new Error("Expected OCR request to fail");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      expect(message).toBe("Unlimited-OCR request failed for page 1 with HTTP 401");
+      expect(message).not.toContain(secret);
+    }
+  });
+
   it("rejects animated images instead of silently recognizing only the first frame", async () => {
     const root = await mkdtemp(join(tmpdir(), "ocrplane-image-test-"));
     roots.push(root);

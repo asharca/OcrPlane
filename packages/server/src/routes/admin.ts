@@ -6,18 +6,49 @@ import db from "../db.ts";
 import { MINERU_PROTOCOL_VERSION } from "../mineru.ts";
 import {
   getSystemSettings,
+  getUnlimitedOcrApiKey,
+  isUnlimitedOcrApiKeyConfigured,
   OcrProviderSchema,
   SystemSettingsSchema,
+  UnlimitedOcrApiKeyDecryptionError,
   updateSystemSettings,
 } from "../settings.ts";
 import { getUserId } from "./helpers.ts";
 
 export const adminApp = new Hono();
 
+const UnlimitedOcrApiKeySchema = z
+  .string()
+  .max(4_096)
+  .refine(
+    (value) =>
+      !Array.from(value).some((character) => {
+        const code = character.charCodeAt(0);
+        return code <= 31 || code === 127;
+      }),
+    "API key contains control characters",
+  )
+  .transform((value) => value.trim())
+  .pipe(z.string().min(1));
+
 function publicSettings() {
   const { version: _version, ...settings } = getSystemSettings();
-  return settings;
+  return {
+    ...settings,
+    unlimited_ocr_api_key_configured: isUnlimitedOcrApiKeyConfigured(),
+  };
 }
+
+const AdminSettingsUpdateSchema = SystemSettingsSchema.extend({
+  unlimited_ocr_api_key_configured: z.boolean().optional(),
+  unlimited_ocr_api_key: UnlimitedOcrApiKeySchema.optional(),
+  clear_unlimited_ocr_api_key: z.boolean().optional(),
+})
+  .strict()
+  .refine(
+    (value) => !(value.clear_unlimited_ocr_api_key && value.unlimited_ocr_api_key?.trim()),
+    "Cannot set and clear the Unlimited-OCR API key together",
+  );
 
 adminApp.get("/api/admin/settings", (c) => c.json(publicSettings()));
 
@@ -29,14 +60,23 @@ adminApp.put("/api/admin/settings", async (c) => {
     return c.json({ error: "Invalid JSON body" }, 400);
   }
 
-  const parsed = SystemSettingsSchema.safeParse(input);
+  const parsed = AdminSettingsUpdateSchema.safeParse(input);
   if (!parsed.success) {
     return c.json({ error: "Invalid system settings" }, 400);
   }
 
   const userId = getUserId(c);
   if (!userId) return c.json({ error: "Unauthorized" }, 401);
-  updateSystemSettings(parsed.data, userId);
+  const {
+    unlimited_ocr_api_key_configured: _configured,
+    unlimited_ocr_api_key: apiKey,
+    clear_unlimited_ocr_api_key: clearApiKey,
+    ...settings
+  } = parsed.data;
+  updateSystemSettings(settings, userId, {
+    unlimitedOcrApiKey: apiKey,
+    clearUnlimitedOcrApiKey: clearApiKey,
+  });
   return c.json(publicSettings());
 });
 
@@ -63,12 +103,10 @@ adminApp.post("/api/admin/settings/test", async (c) => {
   const endpoint = isUnlimited
     ? unlimitedOcrModelsEndpoint(settings.unlimited_ocr_url)
     : `${settings.mineru_url.replace(/\/+$/, "")}/health`;
-  const headers: Record<string, string> = {};
-  if (isUnlimited && process.env.UNLIMITED_OCR_API_KEY) {
-    headers.Authorization = `Bearer ${process.env.UNLIMITED_OCR_API_KEY}`;
-  }
-
   try {
+    const headers: Record<string, string> = {};
+    const apiKey = isUnlimited ? getUnlimitedOcrApiKey() : undefined;
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
     const response = await fetch(endpoint, {
       headers,
       signal: AbortSignal.timeout(5_000),
@@ -109,12 +147,15 @@ adminApp.post("/api/admin/settings/test", async (c) => {
         ? `Unlimited-OCR is reachable (HTTP ${response.status})`
         : `Unlimited-OCR returned HTTP ${response.status}`,
     });
-  } catch {
+  } catch (error) {
     return c.json({
       ok: false,
       status: 0,
       latency_ms: Math.round(performance.now() - startedAt),
-      message: `${isUnlimited ? "Unlimited-OCR" : "MineRU"} connection failed`,
+      message:
+        error instanceof UnlimitedOcrApiKeyDecryptionError
+          ? error.message
+          : `${isUnlimited ? "Unlimited-OCR" : "MineRU"} connection failed`,
     });
   }
 });

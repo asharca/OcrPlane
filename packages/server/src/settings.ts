@@ -1,3 +1,4 @@
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 import { z } from "@hono/zod-openapi";
 import db, { stmt } from "./db.ts";
 
@@ -88,6 +89,34 @@ export const SystemSettingsSchema = z
 
 export type SystemSettings = z.infer<typeof SystemSettingsSchema>;
 export type VersionedSystemSettings = SystemSettings & { version: number };
+
+const UNLIMITED_OCR_API_KEY_SECRET = "unlimited_ocr_api_key";
+const SECRET_ENVELOPE_VERSION = "v1";
+const SECRET_ENCRYPTION_KEY = Buffer.from(
+  hkdfSync(
+    "sha256",
+    process.env.BETTER_AUTH_SECRET || "test-secret-change-me-in-production",
+    "ocrplane-system-secrets",
+    UNLIMITED_OCR_API_KEY_SECRET,
+    32,
+  ),
+);
+
+interface SecretRow {
+  value: string;
+}
+
+export interface SystemSecretUpdate {
+  unlimitedOcrApiKey?: string;
+  clearUnlimitedOcrApiKey?: boolean;
+}
+
+export class UnlimitedOcrApiKeyDecryptionError extends Error {
+  constructor() {
+    super("Stored Unlimited-OCR API key cannot be decrypted; save it again in Admin Settings");
+    this.name = "UnlimitedOcrApiKeyDecryptionError";
+  }
+}
 
 export interface PageRange {
   start_page_id?: number;
@@ -203,16 +232,89 @@ export function getSystemSettings(): VersionedSystemSettings {
   return { ...parsed.data, version: row.version };
 }
 
+/** The database value takes precedence; the environment variable remains a legacy fallback. */
+export function getUnlimitedOcrApiKey(): string | undefined {
+  const row = stmt.getSystemSecret.get(UNLIMITED_OCR_API_KEY_SECRET) as SecretRow | undefined;
+  if (row) return decryptSystemSecret(row.value);
+  return process.env.UNLIMITED_OCR_API_KEY?.trim() || undefined;
+}
+
+export function isUnlimitedOcrApiKeyConfigured(): boolean {
+  try {
+    return Boolean(getUnlimitedOcrApiKey());
+  } catch (error) {
+    if (error instanceof UnlimitedOcrApiKeyDecryptionError) return false;
+    throw error;
+  }
+}
+
 export function updateSystemSettings(
   settings: SystemSettings,
   updatedBy: string,
+  secretUpdate: SystemSecretUpdate = {},
 ): VersionedSystemSettings {
   const parsed = SystemSettingsSchema.parse(settings);
+  const apiKey = secretUpdate.unlimitedOcrApiKey?.trim();
+  if (apiKey && secretUpdate.clearUnlimitedOcrApiKey) {
+    throw new Error("Cannot set and clear the Unlimited-OCR API key together");
+  }
   return db.transaction(() => {
-    stmt.updateSystemSettings.run({
-      $settings: JSON.stringify(parsed),
-      $updated_by: updatedBy,
-    });
+    const { version: _version, ...current } = getSystemSettings();
+    if (JSON.stringify(parsed) !== JSON.stringify(current)) {
+      stmt.updateSystemSettings.run({
+        $settings: JSON.stringify(parsed),
+        $updated_by: updatedBy,
+      });
+    }
+    if (secretUpdate.clearUnlimitedOcrApiKey) {
+      stmt.deleteSystemSecret.run(UNLIMITED_OCR_API_KEY_SECRET);
+    } else if (apiKey) {
+      stmt.upsertSystemSecret.run({
+        $name: UNLIMITED_OCR_API_KEY_SECRET,
+        $value: encryptSystemSecret(apiKey),
+        $updated_by: updatedBy,
+      });
+    }
     return getSystemSettings();
   })();
+}
+
+function encryptSystemSecret(value: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", SECRET_ENCRYPTION_KEY, iv);
+  cipher.setAAD(Buffer.from(UNLIMITED_OCR_API_KEY_SECRET));
+  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  return [
+    SECRET_ENVELOPE_VERSION,
+    iv.toString("base64url"),
+    cipher.getAuthTag().toString("base64url"),
+    encrypted.toString("base64url"),
+  ].join(".");
+}
+
+function decryptSystemSecret(envelope: string): string {
+  try {
+    const [version, encodedIv, encodedTag, encodedValue, ...extra] = envelope.split(".");
+    if (
+      version !== SECRET_ENVELOPE_VERSION ||
+      !encodedIv ||
+      !encodedTag ||
+      encodedValue === undefined ||
+      extra.length > 0
+    ) {
+      throw new Error("Invalid secret envelope");
+    }
+    const iv = Buffer.from(encodedIv, "base64url");
+    const tag = Buffer.from(encodedTag, "base64url");
+    if (iv.length !== 12 || tag.length !== 16) throw new Error("Invalid secret envelope");
+    const decipher = createDecipheriv("aes-256-gcm", SECRET_ENCRYPTION_KEY, iv);
+    decipher.setAAD(Buffer.from(UNLIMITED_OCR_API_KEY_SECRET));
+    decipher.setAuthTag(tag);
+    return Buffer.concat([
+      decipher.update(Buffer.from(encodedValue, "base64url")),
+      decipher.final(),
+    ]).toString("utf8");
+  } catch {
+    throw new UnlimitedOcrApiKeyDecryptionError();
+  }
 }

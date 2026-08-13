@@ -1,6 +1,6 @@
 import { extname } from "node:path";
 import type { ParseResult } from "../mineru.ts";
-import type { SystemSettings } from "../settings.ts";
+import { getUnlimitedOcrApiKey, type SystemSettings } from "../settings.ts";
 import { MineRuProvider } from "./mineru-provider.ts";
 import type { OcrParseOptions, OcrProvider } from "./types.ts";
 import { UnlimitedOcrVllmProvider } from "./unlimited-ocr-vllm-provider.ts";
@@ -11,6 +11,7 @@ export function createOcrProvider(settings: SystemSettings): OcrProvider {
   if (settings.ocr_provider === "unlimited-ocr-vllm") {
     return new UnlimitedOcrVllmProvider({
       baseUrl: settings.unlimited_ocr_url,
+      apiKey: getUnlimitedOcrApiKey(),
       model: settings.unlimited_ocr_model,
     });
   }

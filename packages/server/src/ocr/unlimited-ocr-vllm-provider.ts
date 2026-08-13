@@ -362,7 +362,7 @@ export class UnlimitedOcrVllmProvider implements OcrProvider {
     const responseText = await readResponseText(response, this.#maxResponseBytes);
     if (!response.ok) {
       throw new UnlimitedOcrRequestError(
-        `Unlimited-OCR request failed for page ${pageIndex + 1} with HTTP ${response.status}: ${responseText.slice(0, 2_000)}`,
+        `Unlimited-OCR request failed for page ${pageIndex + 1} with HTTP ${response.status}`,
       );
     }
 

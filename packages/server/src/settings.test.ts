@@ -2,7 +2,12 @@ import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { Hono } from "hono";
 import { parseOptionsFromSettings } from "./routes/helpers.ts";
-import { getSystemSettings, SystemSettingsSchema } from "./settings.ts";
+import {
+  getSystemSettings,
+  getUnlimitedOcrApiKey,
+  recognitionFingerprint,
+  SystemSettingsSchema,
+} from "./settings.ts";
 
 interface AdminSettings {
   ocr_provider: "mineru" | "unlimited-ocr-vllm";
@@ -641,5 +646,231 @@ describe("Global admin settings", () => {
     });
 
     expect((await putSettings(settings())).status).toBe(200);
+  });
+
+  it("saves, retains, replaces, clears, and safely falls back for the Unlimited-OCR API key", async () => {
+    const originalEnv = process.env.UNLIMITED_OCR_API_KEY;
+    const database = new Database(process.env.DB_PATH as string);
+    const originalSecret = database
+      .prepare("SELECT value, updated_at, updated_by FROM system_secrets WHERE name = ?")
+      .get("unlimited_ocr_api_key") as
+      | { value: string; updated_at: string; updated_by: string | null }
+      | undefined;
+    const originalSettings = getSystemSettings();
+    const authorizations: string[] = [];
+    const vllmServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        authorizations.push(request.headers.get("authorization") || "");
+        if (new URL(request.url).pathname === "/v1/models") {
+          return Response.json({ data: [{ id: "baidu/Unlimited-OCR" }] });
+        }
+        return Response.json({ choices: [{ message: { content: "# Secret-safe OCR" } }] });
+      },
+    });
+    servers.push(vllmServer);
+    const firstSecret = `first-${suiteId}`;
+    const secondSecret = `second-${suiteId}`;
+    const databasePrioritySecret = `database-${suiteId}`;
+    const environmentSecret = `environment-${suiteId}`;
+
+    const save = (body: Record<string, unknown>) =>
+      app.request("/api/admin/settings", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          ...cookieHeader(admin.cookie),
+        },
+        body: JSON.stringify(body),
+      });
+    const load = () => app.request("/api/admin/settings", { headers: cookieHeader(admin.cookie) });
+
+    try {
+      delete process.env.UNLIMITED_OCR_API_KEY;
+      database.prepare("DELETE FROM system_secrets WHERE name = ?").run("unlimited_ocr_api_key");
+      const configured = settings({
+        ocr_provider: "unlimited-ocr-vllm",
+        unlimited_ocr_url: `http://127.0.0.1:${vllmServer.port}/v1`,
+      });
+      const savedResponse = await save({
+        ...configured,
+        unlimited_ocr_api_key: firstSecret,
+      });
+      expect(savedResponse.status).toBe(200);
+      const savedText = await savedResponse.text();
+      expect(savedText).not.toContain(firstSecret);
+      const saved = JSON.parse(savedText) as Record<string, unknown>;
+      expect(saved.unlimited_ocr_api_key_configured).toBe(true);
+      expect(saved).not.toHaveProperty("unlimited_ocr_api_key");
+      expect(saved).not.toHaveProperty("clear_unlimited_ocr_api_key");
+      expect(getUnlimitedOcrApiKey()).toBe(firstSecret);
+      const encrypted = database
+        .prepare("SELECT value FROM system_secrets WHERE name = ?")
+        .get("unlimited_ocr_api_key") as { value: string };
+      expect(encrypted.value).toStartWith("v1.");
+      expect(encrypted.value).not.toContain(firstSecret);
+
+      const versionAfterConfiguration = getSystemSettings().version;
+      const fingerprint = recognitionFingerprint(getSystemSettings());
+      expect((await save(saved)).status).toBe(200);
+      expect(getUnlimitedOcrApiKey()).toBe(firstSecret);
+      expect((await save({ ...saved, unlimited_ocr_api_key: "   " })).status).toBe(400);
+      expect((await save({ ...saved, unlimited_ocr_api_key: "bad\nkey" })).status).toBe(400);
+      expect((await save({ ...saved, unlimited_ocr_api_key: "bad-key\r" })).status).toBe(400);
+      expect((await save({ ...saved, unlimited_ocr_api_key: "bad\0key" })).status).toBe(400);
+      expect(getUnlimitedOcrApiKey()).toBe(firstSecret);
+      expect(getSystemSettings().version).toBe(versionAfterConfiguration);
+
+      const replacedResponse = await save({
+        ...saved,
+        unlimited_ocr_api_key: secondSecret,
+      });
+      expect(replacedResponse.status).toBe(200);
+      expect(await replacedResponse.text()).not.toContain(secondSecret);
+      expect(getUnlimitedOcrApiKey()).toBe(secondSecret);
+      expect(getSystemSettings().version).toBe(versionAfterConfiguration);
+      expect(recognitionFingerprint(getSystemSettings())).toBe(fingerprint);
+
+      const healthResponse = await app.request("/api/admin/settings/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...cookieHeader(admin.cookie) },
+        body: JSON.stringify({ ocr_provider: "unlimited-ocr-vllm" }),
+      });
+      expect(healthResponse.status).toBe(200);
+      expect(authorizations.at(-1)).toBe(`Bearer ${secondSecret}`);
+
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      );
+      const form = new FormData();
+      form.append("file", new File([png], `secret-${suiteId}.png`, { type: "image/png" }));
+      const ocrResponse = await app.request("/api/parse/sync", {
+        method: "POST",
+        headers: cookieHeader(user.cookie),
+        body: form,
+      });
+      expect(ocrResponse.status).toBe(200);
+      expect(await ocrResponse.text()).not.toContain(secondSecret);
+      expect(authorizations.at(-1)).toBe(`Bearer ${secondSecret}`);
+
+      const clearedResponse = await save({
+        ...saved,
+        clear_unlimited_ocr_api_key: true,
+      });
+      expect(clearedResponse.status).toBe(200);
+      expect(await clearedResponse.json()).toMatchObject({
+        unlimited_ocr_api_key_configured: false,
+      });
+      expect(getUnlimitedOcrApiKey()).toBeUndefined();
+      expect(
+        database
+          .prepare("SELECT value FROM system_secrets WHERE name = ?")
+          .get("unlimited_ocr_api_key"),
+      ).toBeNull();
+
+      process.env.UNLIMITED_OCR_API_KEY = environmentSecret;
+      expect(getUnlimitedOcrApiKey()).toBe(environmentSecret);
+      expect(await (await load()).json()).toMatchObject({
+        unlimited_ocr_api_key_configured: true,
+      });
+
+      expect(
+        (
+          await save({
+            ...saved,
+            unlimited_ocr_api_key: databasePrioritySecret,
+          })
+        ).status,
+      ).toBe(200);
+      expect(getUnlimitedOcrApiKey()).toBe(databasePrioritySecret);
+
+      database
+        .prepare("UPDATE system_secrets SET value = ? WHERE name = ?")
+        .run("v1.invalid-after-auth-secret-rotation", "unlimited_ocr_api_key");
+      expect(() => getUnlimitedOcrApiKey()).toThrow(
+        "Stored Unlimited-OCR API key cannot be decrypted; save it again in Admin Settings",
+      );
+      expect(await (await load()).json()).toMatchObject({
+        unlimited_ocr_api_key_configured: false,
+      });
+      const corruptHealthResponse = await app.request("/api/admin/settings/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...cookieHeader(admin.cookie) },
+        body: JSON.stringify({ ocr_provider: "unlimited-ocr-vllm" }),
+      });
+      expect(await corruptHealthResponse.json()).toMatchObject({
+        ok: false,
+        message:
+          "Stored Unlimited-OCR API key cannot be decrypted; save it again in Admin Settings",
+      });
+
+      const failedForm = new FormData();
+      failedForm.append(
+        "file",
+        new File([`corrupt-key-${suiteId}`], `corrupt-key-${suiteId}.png`, {
+          type: "image/png",
+        }),
+      );
+      const failedUploadResponse = await app.request("/upload", {
+        method: "POST",
+        headers: cookieHeader(user.cookie),
+        body: failedForm,
+      });
+      expect(failedUploadResponse.status).toBe(200);
+      const failedTaskId = ((await failedUploadResponse.json()) as { id: string }).id;
+      const failureDeadline = Date.now() + 2_000;
+      let failedTask: { status: string; error?: string } | undefined;
+      while (Date.now() < failureDeadline) {
+        const taskResponse = await app.request(`/tasks/${failedTaskId}`, {
+          headers: cookieHeader(user.cookie),
+        });
+        failedTask = (await taskResponse.json()) as typeof failedTask;
+        if (failedTask?.status === "failed") break;
+        await Bun.sleep(10);
+      }
+      expect(failedTask).toMatchObject({
+        status: "failed",
+        error: "Stored Unlimited-OCR API key cannot be decrypted; save it again in Admin Settings",
+      });
+
+      expect(
+        (
+          await save({
+            ...saved,
+            unlimited_ocr_api_key: databasePrioritySecret,
+          })
+        ).status,
+      ).toBe(200);
+      expect(getUnlimitedOcrApiKey()).toBe(databasePrioritySecret);
+      const fallbackResponse = await save({
+        ...saved,
+        clear_unlimited_ocr_api_key: true,
+      });
+      expect(await fallbackResponse.json()).toMatchObject({
+        unlimited_ocr_api_key_configured: true,
+      });
+      expect(getUnlimitedOcrApiKey()).toBe(environmentSecret);
+    } finally {
+      if (originalEnv === undefined) delete process.env.UNLIMITED_OCR_API_KEY;
+      else process.env.UNLIMITED_OCR_API_KEY = originalEnv;
+      const { version: _version, ...settingsToRestore } = originalSettings;
+      await save({ ...settingsToRestore, clear_unlimited_ocr_api_key: true });
+      if (originalSecret) {
+        database
+          .prepare(
+            `INSERT INTO system_secrets (name, value, updated_at, updated_by)
+             VALUES (?, ?, ?, ?)`,
+          )
+          .run(
+            "unlimited_ocr_api_key",
+            originalSecret.value,
+            originalSecret.updated_at,
+            originalSecret.updated_by,
+          );
+      }
+      database.close();
+    }
   });
 });

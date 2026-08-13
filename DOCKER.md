@@ -82,7 +82,7 @@ docker compose logs -f ocrplane
 | `MINERU_URL` | `http://10.0.10.2:8001` | MineRU 地址的初始默认值 |
 | `UNLIMITED_OCR_URL` | `http://127.0.0.1:8000/v1` | Unlimited-OCR OpenAI-compatible vLLM 地址的初始默认值 |
 | `UNLIMITED_OCR_MODEL` | `baidu/Unlimited-OCR` | Unlimited-OCR 模型名的初始默认值 |
-| `UNLIMITED_OCR_API_KEY` | 空 | 可选的 vLLM Bearer Token；作为 write-only 环境密钥，不存入管理设置 |
+| `UNLIMITED_OCR_API_KEY` | 空 | 可选的 vLLM Bearer Token 兼容回退；管理员控制台保存的密钥优先 |
 | `UNLIMITED_OCR_MAX_*` | 见 `packages/server/.env.example` | PDF、图片、响应大小与并发资源保护；提高上限会增加资源压力 |
 | `DB_PATH` | `/app/data/ocr.db` | SQLite 数据库路径（保持默认以利用 Volume 持久化） |
 | `PORT` | `3001` | 服务监听端口 |
@@ -91,7 +91,9 @@ docker compose logs -f ocrplane
 | `BETTER_AUTH_URL` | `http://localhost:3001` | 服务对外地址 |
 | `CORS_ORIGIN` | `http://localhost:3001` | 允许携带会话的浏览器来源，多个值用逗号分隔 |
 
-`MINERU_URL`、`UNLIMITED_OCR_URL` 和 `UNLIMITED_OCR_MODEL` 仅作为对应设置尚未由管理员保存时的初始值。管理员控制台保存的设置优先；修改环境变量不会覆盖数据库中已保存的配置。
+`MINERU_URL`、`UNLIMITED_OCR_URL` 和 `UNLIMITED_OCR_MODEL` 仅作为对应设置尚未由管理员保存时的初始值。管理员控制台保存的设置优先；修改环境变量不会覆盖数据库中已保存的配置。Unlimited-OCR API Key 也可在管理员控制台填写，管理 API 只返回是否已配置，不回显原文；`UNLIMITED_OCR_API_KEY` 仅在没有控制台密钥时回退使用。
+
+控制台密钥使用由 `BETTER_AUTH_SECRET` 派生的 AES-256-GCM 密钥加密，并保存在 SQLite 的独立凭据记录中。备份恢复和日常升级必须保留同一个 `BETTER_AUTH_SECRET`；更换后需在控制台重新录入 Unlimited-OCR 密钥。清除控制台密钥不会移除环境变量中的兼容回退值。
 
 ### 完整配置示例
 
@@ -344,6 +346,7 @@ docker compose up -d --build
 
 - **默认 Provider 不变**：旧安装和新安装均继续以 MineRU 作为未显式选择时的默认值；Web/API 用户现在可以逐任务覆盖 Provider/模型。
 - **数据库迁移为追加式**：任务表新增 Provider、模型、识别配置指纹和 API 页范围来源字段，旧任务保留。
+- **密钥表同样为追加式**：控制台首次使用服务密钥时写入独立的 `system_secrets` 表，不改变旧 settings JSON。旧镜像会忽略该表；回滚旧镜像后如需继续访问受保护的 Unlimited-OCR，须临时恢复 `UNLIMITED_OCR_API_KEY` 环境变量。
 - **旧版本不能安全直接回滚**：新版本在管理员控制台保存设置后，settings JSON 会包含新增字段；旧版本采用严格 schema，可能因此拒绝启动或读取设置。回滚应用镜像时必须同时恢复升级前数据库备份。
 - **旧 OCR 缓存首次会 miss**：新版本用“文件哈希 + Provider/模型/识别配置/页范围指纹”匹配缓存。旧任务不会删除，但同一文件在新指纹下第一次提交会重新识别。
 - **镜像体积会增加**：OcrPlane runtime 新增 `poppler-utils`，用于 Unlimited-OCR PDF 转图；不会启动 GPU 服务。
