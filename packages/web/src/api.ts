@@ -1,15 +1,28 @@
-import type { AdminSettings } from "./settings.ts";
+import type { AdminSettings, OcrProvider } from "./settings.ts";
 
 export interface ContentBlock {
   type: string;
-  bbox: [number, number, number, number];
+  bbox?: [number, number, number, number];
   text?: string;
   text_level?: number;
+  text_format?: string;
+  sub_type?: string;
+  content?: string;
   page_idx?: number;
   img_path?: string;
   img_url?: string;
   table_body?: string;
   list_items?: string[];
+  image_caption?: string[];
+  image_footnote?: string[];
+  table_caption?: string[];
+  table_footnote?: string[];
+  chart_caption?: string[];
+  chart_footnote?: string[];
+  code_body?: string;
+  code_caption?: string[];
+  code_footnote?: string[];
+  anchor?: string;
 }
 
 export interface PageSize {
@@ -23,6 +36,8 @@ export interface OcrTask {
   original_name: string;
   status: "pending" | "processing" | "completed" | "failed";
   source: "web" | "api";
+  ocr_provider?: string;
+  ocr_model?: string | null;
   backend: string;
   lang: string;
   result_md: string | null;
@@ -81,9 +96,38 @@ async function expectJson<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export async function uploadFile(file: File): Promise<{ id: string }> {
+export interface OcrRequestOptions {
+  ocr_provider?: string;
+  ocr_model?: string;
+}
+
+export interface OcrProviderOption {
+  id: string;
+  label: string;
+  default_model: string;
+  models: string[];
+  allow_custom_model: boolean;
+}
+
+export interface OcrOptions {
+  default_provider: string;
+  default_model: string;
+  providers: OcrProviderOption[];
+}
+
+export async function getOcrOptions(): Promise<OcrOptions> {
+  const res = await apiFetch("/api/ocr-options");
+  return expectJson(res);
+}
+
+export async function uploadFile(
+  file: File,
+  options: OcrRequestOptions = {},
+): Promise<{ id: string }> {
   const form = new FormData();
   form.append("file", file);
+  if (options.ocr_provider) form.append("ocr_provider", options.ocr_provider);
+  if (options.ocr_model) form.append("ocr_model", options.ocr_model);
 
   const res = await apiFetch("/upload", { method: "POST", body: form });
   return expectJson(res);
@@ -145,7 +189,7 @@ export async function updateTaskContent(
   return res.json();
 }
 
-export interface ReprocessOptions {
+export interface ReprocessOptions extends OcrRequestOptions {
   rotate?: number;
   rotate_pages?: number[];
   rotations?: Record<string, number>;
@@ -261,8 +305,18 @@ export async function updateAdminSettings(settings: AdminSettings): Promise<Admi
   return expectJson(res);
 }
 
-export async function testAdminSettings(): Promise<AdminSettingsTestResult> {
-  const res = await apiFetch("/api/admin/settings/test", { method: "POST" });
+export async function testAdminSettings(
+  ocrProvider?: OcrProvider,
+): Promise<AdminSettingsTestResult> {
+  const res = await apiFetch("/api/admin/settings/test", {
+    method: "POST",
+    ...(ocrProvider
+      ? {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ocr_provider: ocrProvider }),
+        }
+      : {}),
+  });
   return expectJson(res);
 }
 

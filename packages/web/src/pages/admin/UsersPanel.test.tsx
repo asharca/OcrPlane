@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { I18nProvider, i18nStorageKey } from "@/contexts/I18nContext";
 import { UsersPanel } from "./UsersPanel";
 
 const api = vi.hoisted(() => ({
@@ -33,6 +34,7 @@ const regularUser = {
 
 describe("UsersPanel", () => {
   beforeEach(() => {
+    localStorage.clear();
     auth.user.id = "admin-self";
     api.getAdminUsers.mockReset().mockResolvedValue({ users: [regularUser], total: 1 });
     api.resetAdminUserPassword.mockReset().mockResolvedValue(undefined);
@@ -144,5 +146,23 @@ describe("UsersPanel", () => {
     expect(await screen.findByText("Passwords do not match")).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Reset password" })).toBeInTheDocument();
     expect(api.resetAdminUserPassword).not.toHaveBeenCalled();
+  });
+
+  it("localizes empty dates in the desktop table", async () => {
+    localStorage.setItem(i18nStorageKey, "zh-CN");
+    api.getAdminUsers.mockResolvedValue({
+      users: [{ ...regularUser, last_task_at: null }],
+      total: 1,
+    });
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <UsersPanel />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    expect((await screen.findAllByText("从未")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Never")).not.toBeInTheDocument();
   });
 });

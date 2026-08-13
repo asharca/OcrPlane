@@ -40,6 +40,8 @@ describe("KeysPage", () => {
     const snippets = screen.getAllByText((content) => content.includes("/api/parse"));
     expect(snippets.length).toBeGreaterThan(0);
     expect(snippets[0]).toHaveTextContent("Authorization: Bearer mk_secret_value");
+    expect(snippets[0]).toHaveTextContent("ocr_provider=mineru");
+    expect(snippets[0]).toHaveTextContent("ocr_model=pipeline");
     expect(snippets[0]).not.toHaveTextContent("+  -H");
   });
 

@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, it } from "bun:test";
+import { join } from "node:path";
 import type { Hono } from "hono";
-import type { ContentBlock, stmt as StmtType } from "./db.ts";
+import type { ContentBlock, OcrTask, stmt as StmtType } from "./db.ts";
+import type { SystemSettings } from "./settings.ts";
 
 // DB_PATH, UPLOAD_DIR, and initial cleanup are handled by test-preload.ts
 
@@ -10,6 +12,7 @@ describe("Upload & Tasks API", () => {
   let userId: string;
   let stmt: typeof StmtType;
   let blockMarkdown: (block: ContentBlock) => string;
+  let uploadDir: string;
   const suiteId = crypto.randomUUID();
   const userEmail = `tasks-user-${suiteId}@test.example`;
 
@@ -18,6 +21,7 @@ describe("Upload & Tasks API", () => {
     app = mod.app;
     stmt = (await import("./db.ts")).stmt;
     blockMarkdown = (await import("./routes/tasks.ts")).contentBlockMarkdown;
+    uploadDir = (await import("./routes/helpers.ts")).UPLOAD_DIR;
 
     const res = await app.request("/api/auth/sign-up/email", {
       method: "POST",
@@ -80,6 +84,65 @@ describe("Upload & Tasks API", () => {
     return id;
   }
 
+  async function createStoredTask({
+    originalName,
+    content,
+    config,
+    configVersion,
+    result = "# Original result",
+    startPageId,
+    endPageId,
+  }: {
+    originalName: string;
+    content: Uint8Array | string;
+    config: SystemSettings;
+    configVersion: number;
+    result?: string;
+    startPageId?: number;
+    endPageId?: number;
+  }): Promise<{ id: string; filePath: string }> {
+    const { ocrModelFor, recognitionFingerprint } = await import("./settings.ts");
+    const id = crypto.randomUUID();
+    const suffix = originalName.slice(originalName.lastIndexOf("."));
+    const filename = `${id}${suffix}`;
+    const filePath = join(uploadDir, filename);
+    await Bun.write(filePath, content);
+    const fileBytes = await Bun.file(filePath).arrayBuffer();
+    const fileHash = new Bun.CryptoHasher("sha256").update(fileBytes).digest("hex");
+
+    stmt.insert.run({
+      $id: id,
+      $filename: filename,
+      $original_name: originalName,
+      $status: "completed",
+      $source: "web",
+      $backend: config.backend,
+      $lang: config.lang,
+      $file_size: fileBytes.byteLength,
+      $file_hash: fileHash,
+      $user_id: userId,
+      $api_key_id: null,
+      $ocr_provider: config.ocr_provider,
+      $ocr_model: ocrModelFor(config),
+      $config_fingerprint: recognitionFingerprint(config, {
+        start_page_id: startPageId,
+        end_page_id: endPageId,
+      }),
+      $start_page_id: startPageId ?? null,
+      $end_page_id: endPageId ?? null,
+      $config_version: configVersion,
+    });
+    stmt.setResult.run({
+      $id: id,
+      $result_md: result,
+      $content_list: JSON.stringify([
+        { type: "text", bbox: [0, 0, 100, 100], text: "Original result", page_idx: 0 },
+      ]),
+      $pages: JSON.stringify([{ width: 100, height: 100 }]),
+    });
+    return { id, filePath };
+  }
+
   // ── Auth ──────────────────────────────────────────────────────────────────
 
   describe("POST /api/auth/sign-in/email", () => {
@@ -100,6 +163,40 @@ describe("Upload & Tasks API", () => {
         body: JSON.stringify({ email: userEmail, password: "wrong" }),
       });
       expect(res.status).toBeGreaterThanOrEqual(400);
+    });
+  });
+
+  describe("GET /api/ocr-options", () => {
+    it("requires authentication and exposes no endpoints or credentials", async () => {
+      expect((await app.request("/api/ocr-options")).status).toBe(401);
+
+      const response = await app.request("/api/ocr-options", {
+        headers: { Cookie: `better-auth.session_token=${cookie}` },
+      });
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        providers: Array<{
+          id: string;
+          models: string[];
+          default_model: string;
+          allow_custom_model: boolean;
+        }>;
+        default_provider: string;
+        default_model: string;
+      };
+      expect(body.providers.map((provider) => provider.id)).toEqual([
+        "mineru",
+        "unlimited-ocr-vllm",
+      ]);
+      expect(body.providers.find((provider) => provider.id === "mineru")).toMatchObject({
+        allow_custom_model: false,
+      });
+      expect(body.providers.find((provider) => provider.id === "unlimited-ocr-vllm")).toMatchObject(
+        { allow_custom_model: true },
+      );
+      expect(body.default_provider).toBeTruthy();
+      expect(body.default_model).toBeTruthy();
+      expect(JSON.stringify(body)).not.toMatch(/(?:url|endpoint|api[_-]?key)/i);
     });
   });
 
@@ -144,7 +241,9 @@ describe("Upload & Tasks API", () => {
       const content = `unique-content-${Math.random()}`;
       const hash = new Bun.CryptoHasher("sha256").update(content).digest("hex");
       const taskId = crypto.randomUUID();
-      const { getSystemSettings } = await import("./settings.ts");
+      const { getSystemSettings, ocrModelFor, recognitionFingerprint } = await import(
+        "./settings.ts"
+      );
       const settings = getSystemSettings();
 
       stmt.insert.run({
@@ -159,6 +258,11 @@ describe("Upload & Tasks API", () => {
         $file_hash: hash,
         $user_id: userId,
         $api_key_id: null,
+        $ocr_provider: settings.ocr_provider,
+        $ocr_model: ocrModelFor(settings),
+        $config_fingerprint: recognitionFingerprint(settings),
+        $start_page_id: null,
+        $end_page_id: null,
         $config_version: settings.version,
       });
 
@@ -207,6 +311,25 @@ describe("Upload & Tasks API", () => {
       expect(body.error).toContain("Unsupported file type");
     });
 
+    it("rejects unknown providers and non-enumerated MineRU models", async () => {
+      for (const selection of [
+        { ocr_provider: "attacker-provider", ocr_model: "pipeline" },
+        { ocr_provider: "mineru", ocr_model: "http://attacker.example/ocr" },
+      ]) {
+        const form = new FormData();
+        form.append("file", new File(["pdf"], `${crypto.randomUUID()}.pdf`));
+        form.append("ocr_provider", selection.ocr_provider);
+        form.append("ocr_model", selection.ocr_model);
+        const response = await app.request("/api/parse", {
+          method: "POST",
+          body: form,
+          headers: { Cookie: `better-auth.session_token=${cookie}` },
+        });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toHaveProperty("error");
+      }
+    });
+
     it("creates a pending task with source=api", async () => {
       const form = new FormData();
       form.append("file", new File(["pdf"], "api.pdf", { type: "application/pdf" }));
@@ -236,6 +359,33 @@ describe("Upload & Tasks API", () => {
       });
       const task = (await taskRes.json()) as { source: string };
       expect(task.source).toBe("api");
+    });
+
+    it("persists the selected page range as task provenance", async () => {
+      const form = new FormData();
+      form.append(
+        "file",
+        new File([`ranged-${suiteId}`], `ranged-${suiteId}.pdf`, {
+          type: "application/pdf",
+        }),
+      );
+      form.append("start_page_id", "1");
+      form.append("end_page_id", "3");
+      const response = await app.request("/api/parse", {
+        method: "POST",
+        body: form,
+        headers: { Cookie: `better-auth.session_token=${cookie}` },
+      });
+      expect(response.status).toBe(200);
+      const { id } = (await response.json()) as { id: string };
+      const task = stmt.getById.get(id, userId) as OcrTask;
+      const { getSystemSettings, recognitionFingerprint } = await import("./settings.ts");
+
+      expect(task.start_page_id).toBe(1);
+      expect(task.end_page_id).toBe(3);
+      expect(task.config_fingerprint).toBe(
+        recognitionFingerprint(getSystemSettings(), { start_page_id: 1, end_page_id: 3 }),
+      );
     });
   });
 
@@ -627,6 +777,353 @@ describe("Upload & Tasks API", () => {
       expect(body.id).toBe(id);
       expect(["pending", "processing"]).toContain(body.status);
       expect(body.message).toBeTruthy();
+    });
+
+    it("rejects invalid and out-of-range page indices before changing the task or PDF", async () => {
+      const { PDFDocument } = await import("pdf-lib");
+      const { getSystemSettings } = await import("./settings.ts");
+      const { version, ...settings } = getSystemSettings();
+      const pdf = await PDFDocument.create();
+      pdf.addPage([100, 100]);
+      const fixture = await createStoredTask({
+        originalName: "page-validation.pdf",
+        content: await pdf.save(),
+        config: settings,
+        configVersion: version,
+      });
+      const beforeTask = stmt.getById.get(fixture.id, userId) as OcrTask;
+      const beforeFile = Buffer.from(await Bun.file(fixture.filePath).arrayBuffer());
+      const headers = {
+        "Content-Type": "application/json",
+        Cookie: `better-auth.session_token=${cookie}`,
+      };
+
+      const negative = await app.request(`/tasks/${fixture.id}/reprocess`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ page_indices: [-1] }),
+      });
+      expect(negative.status).toBe(400);
+
+      const invalidRotation = await app.request(`/tasks/${fixture.id}/reprocess`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ rotations: { "-1": 90 } }),
+      });
+      expect(invalidRotation.status).toBe(400);
+      expect(await invalidRotation.json()).toEqual({
+        error:
+          "Per-page rotations require non-negative integer page indices and 0/90/180/270 degree angles",
+      });
+
+      const outOfRange = await app.request(`/tasks/${fixture.id}/reprocess`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ page_indices: [1] }),
+      });
+      expect(outOfRange.status).toBe(400);
+      expect(await outOfRange.json()).toEqual({
+        error: "Page index is outside the source PDF's 1-page range",
+      });
+
+      const afterTask = stmt.getById.get(fixture.id, userId) as OcrTask;
+      const afterFile = Buffer.from(await Bun.file(fixture.filePath).arrayBuffer());
+      expect(afterTask).toEqual(beforeTask);
+      expect(afterFile).toEqual(beforeFile);
+    });
+
+    it("rejects an unsupported historical Office task before changing its task or file", async () => {
+      const { getSystemSettings, updateSystemSettings } = await import("./settings.ts");
+      const { version: originalVersion, ...originalSettings } = getSystemSettings();
+      const historicalSettings: SystemSettings = {
+        ...originalSettings,
+        ocr_provider: "mineru",
+      };
+      const activeSettings: SystemSettings = {
+        ...originalSettings,
+        ocr_provider: "unlimited-ocr-vllm",
+        unlimited_ocr_url: "http://127.0.0.1:1/v1",
+        unlimited_ocr_model: "baidu/Unlimited-OCR",
+      };
+      const fixture = await createStoredTask({
+        originalName: "historical.docx",
+        content: "office-source-must-not-change",
+        config: historicalSettings,
+        configVersion: originalVersion,
+      });
+      const beforeTask = stmt.getById.get(fixture.id, userId) as OcrTask;
+      const beforeFile = Buffer.from(await Bun.file(fixture.filePath).arrayBuffer());
+
+      try {
+        updateSystemSettings(activeSettings, "tasks-reprocess-test");
+        const res = await app.request(`/tasks/${fixture.id}/reprocess`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Cookie: `better-auth.session_token=${cookie}`,
+          },
+          body: JSON.stringify({ rotate: 90 }),
+        });
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({
+          error:
+            "Unlimited-OCR supports PDF and image files; .docx must use MineRU or be converted to PDF first",
+        });
+      } finally {
+        updateSystemSettings(originalSettings, "tasks-reprocess-test-restore");
+      }
+
+      const afterTask = stmt.getById.get(fixture.id, userId) as OcrTask;
+      const afterFile = Buffer.from(await Bun.file(fixture.filePath).arrayBuffer());
+      expect(afterTask).toEqual(beforeTask);
+      expect(afterFile).toEqual(beforeFile);
+    });
+
+    it("rejects partial Re-OCR across recognition configurations before rotating the PDF", async () => {
+      const { getSystemSettings, updateSystemSettings } = await import("./settings.ts");
+      const { version: originalVersion, ...originalSettings } = getSystemSettings();
+      const historicalSettings: SystemSettings = {
+        ...originalSettings,
+        ocr_provider: "mineru",
+        backend: "hybrid-auto-engine",
+      };
+      const activeSettings: SystemSettings = {
+        ...originalSettings,
+        ocr_provider: "mineru",
+        backend: "pipeline",
+        mineru_url:
+          originalSettings.mineru_url === "http://127.0.0.1:1"
+            ? "http://127.0.0.1:2"
+            : "http://127.0.0.1:1",
+      };
+      const fixture = await createStoredTask({
+        originalName: "historical.pdf",
+        content: "not-a-real-pdf-because-preflight-must-run-first",
+        config: historicalSettings,
+        configVersion: originalVersion,
+      });
+      const beforeTask = stmt.getById.get(fixture.id, userId) as OcrTask;
+      const beforeFile = Buffer.from(await Bun.file(fixture.filePath).arrayBuffer());
+
+      try {
+        updateSystemSettings(activeSettings, "tasks-reprocess-test");
+        const res = await app.request(`/tasks/${fixture.id}/reprocess`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Cookie: `better-auth.session_token=${cookie}`,
+          },
+          body: JSON.stringify({ rotations: { 0: 90 }, page_indices: [0] }),
+        });
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({
+          error:
+            "Partial-page Re-OCR requires the task's original OCR provider, model, and recognition settings; run a full reprocess to use the current configuration",
+        });
+      } finally {
+        updateSystemSettings(originalSettings, "tasks-reprocess-test-restore");
+      }
+
+      const afterTask = stmt.getById.get(fixture.id, userId) as OcrTask;
+      const afterFile = Buffer.from(await Bun.file(fixture.filePath).arrayBuffer());
+      expect(afterTask).toEqual(beforeTask);
+      expect(afterFile).toEqual(beforeFile);
+    });
+
+    it("accepts partial Re-OCR for a ranged API task when provenance still matches", async () => {
+      const { PDFDocument } = await import("pdf-lib");
+      const { getSystemSettings, updateSystemSettings } = await import("./settings.ts");
+      const { version: originalVersion, ...originalSettings } = getSystemSettings();
+      const vllmServer = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch() {
+          return Response.json({
+            choices: [
+              {
+                message: {
+                  content: "<|ref|>text<|/ref|><|det|>[[0,0,1000,1000]]<|/det|>Updated range",
+                },
+              },
+            ],
+          });
+        },
+      });
+      const settings: SystemSettings = {
+        ...originalSettings,
+        ocr_provider: "unlimited-ocr-vllm",
+        unlimited_ocr_url: `http://127.0.0.1:${vllmServer.port}/v1`,
+      };
+      const pdf = await PDFDocument.create();
+      pdf.addPage([100, 100]);
+      pdf.addPage([100, 100]);
+      const fixture = await createStoredTask({
+        originalName: "ranged-partial.pdf",
+        content: await pdf.save(),
+        config: settings,
+        configVersion: originalVersion + 1,
+        startPageId: 0,
+        endPageId: 1,
+      });
+
+      try {
+        const active = updateSystemSettings(settings, "ranged-partial-test");
+        const response = await app.request(`/tasks/${fixture.id}/reprocess`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Cookie: `better-auth.session_token=${cookie}`,
+          },
+          body: JSON.stringify({ page_indices: [0] }),
+        });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ status: "processing" });
+
+        let task = stmt.getById.get(fixture.id, userId) as OcrTask;
+        const deadline = Date.now() + 3_000;
+        while (task.status === "processing" && Date.now() < deadline) {
+          await Bun.sleep(20);
+          task = stmt.getById.get(fixture.id, userId) as OcrTask;
+        }
+        expect(task.status).toBe("completed");
+        expect(task.error).toBeNull();
+        expect(task.start_page_id).toBe(0);
+        expect(task.end_page_id).toBe(1);
+        expect(task.config_version).toBe(active.version);
+      } finally {
+        updateSystemSettings(originalSettings, "ranged-partial-test-restore");
+        await vllmServer.stop(true);
+      }
+    });
+
+    it("allows a full cross-provider reprocess and restores a completed result on runtime failure", async () => {
+      const { getSystemSettings, recognitionFingerprint, updateSystemSettings, withOcrSelection } =
+        await import("./settings.ts");
+      const { version: originalVersion, ...originalSettings } = getSystemSettings();
+      let failRequests = false;
+      const vllmServer = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(request) {
+          if (new URL(request.url).pathname !== "/v1/chat/completions") {
+            return new Response("Not found", { status: 404 });
+          }
+          if (failRequests) return new Response("mock inference failure", { status: 500 });
+          return Response.json({
+            choices: [
+              {
+                message: {
+                  content: "<|ref|>title<|/ref|><|det|>[[0,0,1000,1000]]<|/det|># Reprocessed",
+                },
+              },
+            ],
+          });
+        },
+      });
+      const activeSettings: SystemSettings = {
+        ...originalSettings,
+        ocr_provider: "mineru",
+        unlimited_ocr_url: `http://127.0.0.1:${vllmServer.port}/v1`,
+        unlimited_ocr_model: "baidu/Unlimited-OCR",
+      };
+      const historicalSettings: SystemSettings = {
+        ...originalSettings,
+        ocr_provider: "mineru",
+        backend: "pipeline",
+      };
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      );
+
+      try {
+        const active = updateSystemSettings(activeSettings, "tasks-reprocess-test");
+        const effective = withOcrSelection(active, {
+          ocr_provider: "unlimited-ocr-vllm",
+          ocr_model: "compatible/reprocess-model",
+        });
+        const successFixture = await createStoredTask({
+          originalName: "full-success.png",
+          content: png,
+          config: historicalSettings,
+          configVersion: originalVersion,
+          startPageId: 2,
+          endPageId: 4,
+        });
+        const successResponse = await app.request(`/tasks/${successFixture.id}/reprocess`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Cookie: `better-auth.session_token=${cookie}`,
+          },
+          body: JSON.stringify({
+            ocr_provider: "unlimited-ocr-vllm",
+            ocr_model: "compatible/reprocess-model",
+          }),
+        });
+        expect(successResponse.status).toBe(200);
+
+        let successfulTask = stmt.getById.get(successFixture.id, userId) as OcrTask;
+        const successDeadline = Date.now() + 3_000;
+        while (successfulTask.result_md !== "# Reprocessed" && Date.now() < successDeadline) {
+          await Bun.sleep(20);
+          successfulTask = stmt.getById.get(successFixture.id, userId) as OcrTask;
+        }
+        expect(successfulTask.status).toBe("completed");
+        expect(successfulTask.result_md).toBe("# Reprocessed");
+        expect(successfulTask.ocr_provider).toBe(effective.ocr_provider);
+        expect(successfulTask.ocr_model).toBe(effective.unlimited_ocr_model);
+        expect(successfulTask.config_fingerprint).toBe(recognitionFingerprint(effective));
+        expect(successfulTask.start_page_id).toBeNull();
+        expect(successfulTask.end_page_id).toBeNull();
+
+        failRequests = true;
+        const failureFixture = await createStoredTask({
+          originalName: "full-failure.png",
+          content: png,
+          config: historicalSettings,
+          configVersion: originalVersion,
+          startPageId: 1,
+          endPageId: 3,
+        });
+        const beforeFailure = stmt.getById.get(failureFixture.id, userId) as OcrTask;
+        const failureResponse = await app.request(`/tasks/${failureFixture.id}/reprocess`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Cookie: `better-auth.session_token=${cookie}`,
+          },
+          body: JSON.stringify({
+            ocr_provider: "unlimited-ocr-vllm",
+            ocr_model: "compatible/reprocess-model",
+          }),
+        });
+        expect(failureResponse.status).toBe(200);
+
+        let failedReprocess = stmt.getById.get(failureFixture.id, userId) as OcrTask;
+        const failureDeadline = Date.now() + 3_000;
+        while (!failedReprocess.error && Date.now() < failureDeadline) {
+          await Bun.sleep(20);
+          failedReprocess = stmt.getById.get(failureFixture.id, userId) as OcrTask;
+        }
+        expect(failedReprocess.status).toBe("completed");
+        expect(failedReprocess.result_md).toBe(beforeFailure.result_md);
+        expect(failedReprocess.content_list).toBe(beforeFailure.content_list);
+        expect(failedReprocess.pages).toBe(beforeFailure.pages);
+        expect(failedReprocess.ocr_provider).toBe(beforeFailure.ocr_provider);
+        expect(failedReprocess.ocr_model).toBe(beforeFailure.ocr_model);
+        expect(failedReprocess.config_fingerprint).toBe(beforeFailure.config_fingerprint);
+        expect(failedReprocess.start_page_id).toBe(beforeFailure.start_page_id);
+        expect(failedReprocess.end_page_id).toBe(beforeFailure.end_page_id);
+        expect(failedReprocess.config_version).toBe(beforeFailure.config_version);
+        expect(failedReprocess.completed_at).toBe(beforeFailure.completed_at);
+        expect(failedReprocess.error).toContain(
+          "Unlimited-OCR request failed for page 1 with HTTP 500",
+        );
+      } finally {
+        updateSystemSettings(originalSettings, "tasks-reprocess-test-restore");
+        await vllmServer.stop(true);
+      }
     });
 
     it("returns 404 for non-existent task", async () => {

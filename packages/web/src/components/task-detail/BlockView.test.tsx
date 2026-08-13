@@ -1,5 +1,6 @@
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { I18nProvider, i18nStorageKey } from "@/contexts/I18nContext";
 import type { ContentBlock } from "../../api.ts";
 import { BlockView } from "./BlockView";
 
@@ -129,5 +130,25 @@ describe("BlockView", () => {
     );
 
     expect(getByRole("textbox")).toHaveValue("x^2");
+  });
+
+  it("localizes block types and the default copy action", () => {
+    localStorage.setItem(i18nStorageKey, "zh-CN");
+    render(
+      <I18nProvider>
+        <BlockView
+          blocks={blocks.slice(0, 1)}
+          activeBlock={null}
+          blockRefs={refs()}
+          onBlockHover={noop}
+          editing={false}
+          editBlocks={[]}
+          onEditBlock={noop}
+        />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByText("文本")).toBeVisible();
+    expect(screen.getByRole("button", { name: "复制" })).toBeVisible();
   });
 });

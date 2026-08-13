@@ -1,4 +1,3 @@
-import dayjs from "dayjs";
 import {
   BookOpen,
   Check,
@@ -29,15 +28,25 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { LoadingSkeleton } from "@/components/ui/loading-skeleton";
+import { type Locale, useI18n } from "@/contexts/I18nContext";
 import { cn } from "@/lib/utils";
 
 type CopyTarget = "key" | "curl" | null;
 
-function formatTimestamp(value: string | null): string {
-  return value ? dayjs(value).format("YYYY-MM-DD HH:mm") : "Never";
+function formatTimestamp(value: string | null, locale: Locale, never: string): string {
+  return value
+    ? new Intl.DateTimeFormat(locale, {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(new Date(value))
+    : never;
 }
 
 export default function KeysPage() {
+  const { locale, t } = useI18n();
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -55,11 +64,11 @@ export default function KeysPage() {
     try {
       setKeys(await listApiKeys(true));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load API keys");
+      setError(err instanceof Error ? err.message : t("keys.loadFailed"));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void loadKeys();
@@ -72,7 +81,9 @@ export default function KeysPage() {
     return [
       `curl -X POST "${baseUrl}/api/parse" \\`,
       `  -H "Authorization: Bearer ${credential}" \\`,
-      '  -F "file=@document.pdf"',
+      '  -F "file=@document.pdf" \\',
+      '  -F "ocr_provider=mineru" \\',
+      '  -F "ocr_model=pipeline"',
     ].join("\n");
   }, [secret]);
 
@@ -84,7 +95,7 @@ export default function KeysPage() {
       setCopied(target);
       window.setTimeout(() => setCopied(null), 1600);
     } catch {
-      setError("Clipboard access was denied. Select and copy the value manually.");
+      setError(t("keys.clipboardDenied"));
     }
   };
 
@@ -99,7 +110,7 @@ export default function KeysPage() {
       setName("");
       await loadKeys();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create API key");
+      setError(err instanceof Error ? err.message : t("keys.createFailed"));
     } finally {
       setCreating(false);
     }
@@ -114,7 +125,7 @@ export default function KeysPage() {
       setRevokeTarget(null);
       await loadKeys();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to revoke API key");
+      setError(err instanceof Error ? err.message : t("keys.revokeFailed"));
     } finally {
       setRevoking(false);
     }
@@ -124,11 +135,11 @@ export default function KeysPage() {
     <div className="mx-auto w-full max-w-5xl space-y-8">
       <header className="flex flex-col gap-4 border-b pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="mb-1 text-xs font-semibold uppercase text-muted-foreground">Access</p>
-          <h1 className="text-2xl font-semibold">API keys</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Create credentials for programmatic OCR access.
+          <p className="mb-1 text-xs font-semibold uppercase text-muted-foreground">
+            {t("keys.eyebrow")}
           </p>
+          <h1 className="text-2xl font-semibold">{t("keys.title")}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{t("keys.description")}</p>
         </div>
         <a
           href="/docs"
@@ -137,7 +148,7 @@ export default function KeysPage() {
           className={cn(buttonVariants({ variant: "outline" }), "h-9 self-start sm:self-auto")}
         >
           <BookOpen />
-          API reference
+          {t("keys.reference")}
         </a>
       </header>
 
@@ -151,29 +162,27 @@ export default function KeysPage() {
         <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(18rem,28rem)] md:items-end">
           <div>
             <h2 id="create-key-heading" className="font-medium">
-              Create a key
+              {t("keys.createTitle")}
             </h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Use a short name to identify the application using it.
-            </p>
+            <p className="mt-1 text-sm text-muted-foreground">{t("keys.createDescription")}</p>
           </div>
           <form onSubmit={handleCreate} className="flex flex-col gap-2 sm:flex-row">
             <div className="min-w-0 flex-1">
               <Label htmlFor="key-name" className="sr-only">
-                Key name
+                {t("keys.name")}
               </Label>
               <Input
                 id="key-name"
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                placeholder="e.g. document-worker"
+                placeholder={t("keys.namePlaceholder")}
                 maxLength={64}
                 autoComplete="off"
               />
             </div>
             <Button type="submit" loading={creating} className="h-9">
               {!creating && <Plus />}
-              Create key
+              {t("keys.create")}
             </Button>
           </form>
         </div>
@@ -189,11 +198,9 @@ export default function KeysPage() {
               <div>
                 <h2 id="new-key-heading" className="flex items-center gap-2 font-medium">
                   <KeyRound className="size-4 text-primary" />
-                  Store this key now
+                  {t("keys.storeNow")}
                 </h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  The full credential is shown once and cannot be recovered later.
-                </p>
+                <p className="mt-1 text-sm text-muted-foreground">{t("keys.onceNotice")}</p>
               </div>
               <Button
                 variant="ghost"
@@ -203,7 +210,7 @@ export default function KeysPage() {
                   setShowSecret(false);
                 }}
               >
-                Done
+                {t("common.done")}
               </Button>
             </div>
 
@@ -212,14 +219,14 @@ export default function KeysPage() {
                 type={showSecret ? "text" : "password"}
                 value={secret}
                 readOnly
-                aria-label="New API key"
+                aria-label={t("keys.newKey")}
                 className="font-mono"
               />
               <Button
                 variant="outline"
                 size="icon"
                 className="size-9"
-                aria-label={showSecret ? "Hide API key" : "Show API key"}
+                aria-label={showSecret ? t("keys.hide") : t("keys.show")}
                 onClick={() => setShowSecret((current) => !current)}
               >
                 {showSecret ? <EyeOff /> : <Eye />}
@@ -228,7 +235,7 @@ export default function KeysPage() {
                 variant="outline"
                 size="icon"
                 className="size-9"
-                aria-label="Copy API key"
+                aria-label={t("keys.copy")}
                 onClick={() => void copyText(secret, "key")}
               >
                 {copied === "key" ? <Check /> : <Copy />}
@@ -239,7 +246,7 @@ export default function KeysPage() {
               <div className="mb-2 flex items-center justify-between gap-3">
                 <p className="flex items-center gap-2 text-sm font-medium">
                   <Terminal className="size-4" />
-                  First request
+                  {t("keys.firstRequest")}
                 </p>
                 <Button
                   variant="ghost"
@@ -247,7 +254,7 @@ export default function KeysPage() {
                   onClick={() => void copyText(curlSnippet, "curl")}
                 >
                   {copied === "curl" ? <Check /> : <Copy />}
-                  {copied === "curl" ? "Copied" : "Copy curl"}
+                  {copied === "curl" ? t("common.copied") : t("keys.copyCurl")}
                 </Button>
               </div>
               <pre className="overflow-x-auto border bg-background p-3 text-xs leading-6">
@@ -256,7 +263,7 @@ export default function KeysPage() {
             </div>
           </div>
           <span className="sr-only" aria-live="polite">
-            {copied ? `${copied} copied` : ""}
+            {copied ? t("keys.copiedAnnouncement", { target: copied }) : ""}
           </span>
         </section>
       )}
@@ -265,16 +272,19 @@ export default function KeysPage() {
         <div className="flex items-center justify-between gap-4">
           <div>
             <h2 id="credentials-heading" className="font-medium">
-              Credentials and usage
+              {t("keys.credentialsUsage")}
             </h2>
             <p className="text-sm text-muted-foreground">
               {loading
-                ? "Loading credentials"
-                : `${activeKeyCount} active, ${keys.length - activeKeyCount} revoked`}
+                ? t("keys.loadingCredentials")
+                : t("keys.counts", {
+                    active: activeKeyCount,
+                    revoked: keys.length - activeKeyCount,
+                  })}
             </p>
           </div>
           <Button variant="ghost" size="sm" onClick={() => void loadKeys()} disabled={loading}>
-            Refresh
+            {t("common.refresh")}
           </Button>
         </div>
 
@@ -283,17 +293,17 @@ export default function KeysPage() {
         ) : keys.length === 0 ? (
           <EmptyState
             icon={KeyRound}
-            title="No API keys"
-            description="Create a credential above to make your first request."
+            title={t("keys.noKeys")}
+            description={t("keys.noKeysDescription")}
           />
         ) : (
           <div className="overflow-hidden border">
             <div className="hidden grid-cols-[minmax(0,1.3fr)_7rem_10rem_minmax(8rem,1fr)_6rem] gap-4 border-b bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground lg:grid">
-              <span>Credential</span>
-              <span>Status</span>
-              <span>Requests</span>
-              <span>Last used</span>
-              <span className="sr-only">Actions</span>
+              <span>{t("keys.credential")}</span>
+              <span>{t("common.status")}</span>
+              <span>{t("keys.requests")}</span>
+              <span>{t("keys.lastUsed")}</span>
+              <span className="sr-only">{t("keys.actions")}</span>
             </div>
             {keys.map((key) => (
               <div
@@ -301,34 +311,49 @@ export default function KeysPage() {
                 className="grid gap-3 border-b px-4 py-3 last:border-b-0 lg:grid-cols-[minmax(0,1.3fr)_7rem_10rem_minmax(8rem,1fr)_6rem] lg:items-center lg:gap-4"
               >
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{key.name || "Unnamed key"}</p>
+                  <p className="truncate text-sm font-medium">
+                    {key.name || t("common.unnamedKey")}
+                  </p>
                   <code className="text-xs text-muted-foreground">{key.key_prefix}</code>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    Created {formatTimestamp(key.created_at)}
+                    {t("keys.createdAt", {
+                      date: formatTimestamp(key.created_at, locale, t("common.never")),
+                    })}
                   </p>
                 </div>
                 <div>
-                  <span className="text-xs text-muted-foreground lg:hidden">Status </span>
+                  <span className="text-xs text-muted-foreground lg:hidden">
+                    {t("common.status")}{" "}
+                  </span>
                   <Badge variant={key.revoked_at ? "secondary" : "outline"}>
-                    {key.revoked_at ? "Revoked" : "Active"}
+                    {key.revoked_at ? t("common.revoked") : t("common.active")}
                   </Badge>
                 </div>
                 <div>
-                  <span className="text-xs text-muted-foreground lg:hidden">Requests </span>
+                  <span className="text-xs text-muted-foreground lg:hidden">
+                    {t("keys.requests")}{" "}
+                  </span>
                   <span className="text-sm tabular-nums">{key.task_count}</span>
                   <p className="text-xs text-muted-foreground">
-                    {key.completed_tasks} completed · {key.failed_tasks} failed
+                    {t("keys.taskCounts", {
+                      completed: key.completed_tasks,
+                      failed: key.failed_tasks,
+                    })}
                   </p>
                 </div>
                 <div>
-                  <span className="text-xs text-muted-foreground lg:hidden">Last used </span>
-                  <span className="text-sm">{formatTimestamp(key.last_used_at)}</span>
+                  <span className="text-xs text-muted-foreground lg:hidden">
+                    {t("keys.lastUsed")}{" "}
+                  </span>
+                  <span className="text-sm">
+                    {formatTimestamp(key.last_used_at, locale, t("common.never"))}
+                  </span>
                 </div>
                 <div className="flex justify-self-end gap-1">
                   <Link
                     to={`/history?source=api&api_key_id=${encodeURIComponent(key.id)}`}
                     className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "size-9")}
-                    aria-label={`View history for ${key.name || key.key_prefix}`}
+                    aria-label={t("keys.viewHistory", { name: key.name || key.key_prefix })}
                   >
                     <ExternalLink />
                   </Link>
@@ -337,7 +362,7 @@ export default function KeysPage() {
                       variant="ghost"
                       size="icon"
                       className="size-9 text-muted-foreground hover:text-destructive"
-                      aria-label={`Revoke ${key.name || key.key_prefix}`}
+                      aria-label={t("keys.revokeNamed", { name: key.name || key.key_prefix })}
                       onClick={() => setRevokeTarget(key)}
                     >
                       <Trash2 />
@@ -354,15 +379,13 @@ export default function KeysPage() {
         <div className="mb-3 flex items-center justify-between gap-4">
           <div>
             <h2 id="curl-heading" className="font-medium">
-              Request template
+              {t("keys.requestTemplate")}
             </h2>
-            <p className="text-sm text-muted-foreground">
-              Export your key as OCRPLANE_API_KEY before running this command.
-            </p>
+            <p className="text-sm text-muted-foreground">{t("keys.exportHint")}</p>
           </div>
           <Button variant="outline" size="sm" onClick={() => void copyText(curlSnippet, "curl")}>
             {copied === "curl" ? <Check /> : <Copy />}
-            Copy
+            {t("common.copy")}
           </Button>
         </div>
         <pre className="overflow-x-auto border bg-muted/20 p-4 text-xs leading-6">
@@ -373,18 +396,19 @@ export default function KeysPage() {
       <Dialog open={Boolean(revokeTarget)} onOpenChange={(open) => !open && setRevokeTarget(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Revoke API key</DialogTitle>
+            <DialogTitle>{t("keys.revokeTitle")}</DialogTitle>
             <DialogDescription>
-              Requests using {revokeTarget?.name || revokeTarget?.key_prefix} will stop working
-              immediately.
+              {t("keys.revokeDescription", {
+                name: revokeTarget?.name || revokeTarget?.key_prefix || "",
+              })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setRevokeTarget(null)} disabled={revoking}>
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button variant="destructive" onClick={() => void handleRevoke()} loading={revoking}>
-              Revoke key
+              {t("keys.revoke")}
             </Button>
           </DialogFooter>
         </DialogContent>

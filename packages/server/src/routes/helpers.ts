@@ -3,8 +3,10 @@ import { extname, join } from "node:path";
 import { v4 as uuid } from "uuid";
 import type { AuthUser } from "../auth.ts";
 import { type OcrTask, stmt } from "../db.ts";
-import { type ParseOptions, parseFile } from "../mineru.ts";
-import type { VersionedSystemSettings } from "../settings.ts";
+import type { ParseOptions } from "../mineru.ts";
+import { parseDocument } from "../ocr/service.ts";
+import type { OcrParseOptions } from "../ocr/types.ts";
+import type { SystemSettings, VersionedSystemSettings } from "../settings.ts";
 
 export const UPLOAD_DIR = process.env.UPLOAD_DIR || "./uploads";
 
@@ -117,14 +119,18 @@ export function cleanFile(path: string): void {
 export async function processTask(
   task: Pick<OcrTask, "id" | "original_name">,
   filePath: string,
-  options: ParseOptions,
+  settings: SystemSettings,
+  options: OcrParseOptions = {},
+  onFailure?: (message: string) => void,
 ): Promise<void> {
   stmt.setStatus.run({ $id: task.id, $status: "processing" });
   try {
-    options.onProgress = (progress) => {
-      stmt.setProgress.run({ $id: task.id, $progress: JSON.stringify(progress) });
-    };
-    const result = await parseFile(filePath, task.original_name, options);
+    const result = await parseDocument(filePath, task.original_name, settings, {
+      ...options,
+      onProgress: (progress) => {
+        stmt.setProgress.run({ $id: task.id, $progress: JSON.stringify(progress) });
+      },
+    });
     stmt.setResult.run({
       $id: task.id,
       $result_md: result.markdown,
@@ -134,7 +140,8 @@ export async function processTask(
     stmt.setProgress.run({ $id: task.id, $progress: null });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    stmt.setError.run({ $id: task.id, $error: message });
+    if (onFailure) onFailure(message);
+    else stmt.setError.run({ $id: task.id, $error: message });
     stmt.setProgress.run({ $id: task.id, $progress: null });
   }
 }
@@ -146,6 +153,8 @@ export function serializeTask(task: OcrTask, includeOwner = false) {
     original_name: task.original_name,
     status: task.status,
     source: task.source,
+    ocr_provider: task.ocr_provider,
+    ocr_model: task.ocr_model,
     backend: task.backend,
     lang: task.lang,
     result_md: task.result_md,

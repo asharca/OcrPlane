@@ -1,6 +1,7 @@
 import {
   BookOpen,
   ChevronDown,
+  ExternalLink,
   History,
   KeyRound,
   LayoutDashboard,
@@ -26,9 +27,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { LanguageToggle } from "@/components/ui/language-toggle";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import { useAuth } from "@/contexts/AuthContext";
+import { type MessageKey, useI18n } from "@/contexts/I18nContext";
 import { cn } from "@/lib/utils";
+import { APP_REPOSITORY } from "@/settings";
 import LoginPage from "./pages/Login";
 import RegisterPage from "./pages/Register";
 
@@ -40,64 +44,69 @@ const UploadPage = lazy(() => import("./pages/Upload"));
 
 interface NavigationItem {
   to: string;
-  label: string;
+  label: MessageKey;
   icon: typeof Upload;
   end?: boolean;
 }
 
 const USER_NAV: NavigationItem[] = [
-  { to: "/upload", label: "Upload", icon: Upload },
-  { to: "/history", label: "History", icon: History },
-  { to: "/keys", label: "API keys", icon: KeyRound },
+  { to: "/upload", label: "nav.upload", icon: Upload },
+  { to: "/history", label: "nav.history", icon: History },
+  { to: "/keys", label: "nav.apiKeys", icon: KeyRound },
 ];
 const ADMIN_NAV: NavigationItem[] = [
-  { to: "/admin", label: "Operations", icon: LayoutDashboard },
-  { to: "/upload", label: "Upload", icon: Upload },
-  { to: "/history", label: "Tasks", icon: History },
-  { to: "/keys", label: "API keys", icon: KeyRound },
+  { to: "/admin", label: "nav.operations", icon: LayoutDashboard },
+  { to: "/upload", label: "nav.upload", icon: Upload },
+  { to: "/history", label: "nav.tasks", icon: History },
+  { to: "/keys", label: "nav.apiKeys", icon: KeyRound },
 ];
 
 function Navigation({ items, mobile = false }: { items: NavigationItem[]; mobile?: boolean }) {
+  const { t } = useI18n();
   return (
     <nav
-      aria-label="Primary"
+      aria-label={t("nav.primary")}
       className={cn("items-center gap-1", mobile ? "grid w-full" : "hidden md:flex")}
       style={
         mobile ? { gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` } : undefined
       }
     >
-      {items.map(({ to, label, icon: Icon, end }) => (
-        <NavLink
-          key={to}
-          to={to}
-          end={end}
-          className={({ isActive }) =>
-            cn(
-              buttonVariants({ variant: isActive ? "secondary" : "ghost" }),
-              mobile ? "h-11 min-w-0 flex-col gap-0.5 px-1 text-xs" : "h-9 gap-2 px-3",
-              !isActive && "text-muted-foreground",
-            )
-          }
-        >
-          <Icon className="size-4" />
-          <span className="max-w-full truncate">
-            {mobile && label === "API keys" ? "Keys" : label}
-          </span>
-        </NavLink>
-      ))}
+      {items.map(({ to, label, icon: Icon, end }) => {
+        const translatedLabel = t(label);
+        return (
+          <NavLink
+            key={to}
+            to={to}
+            end={end}
+            className={({ isActive }) =>
+              cn(
+                buttonVariants({ variant: isActive ? "secondary" : "ghost" }),
+                mobile ? "h-11 min-w-0 flex-col gap-0.5 px-1 text-xs" : "h-9 gap-2 px-3",
+                !isActive && "text-muted-foreground",
+              )
+            }
+          >
+            <Icon className="size-4" />
+            <span className="max-w-full truncate">
+              {mobile && label === "nav.apiKeys" ? t("common.keys") : translatedLabel}
+            </span>
+          </NavLink>
+        );
+      })}
     </nav>
   );
 }
 
 function UserMenu() {
   const { user, logout } = useAuth();
+  const { t } = useI18n();
   if (!user) return null;
   const initial = (user.name || user.email).charAt(0).toUpperCase();
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label="Open account menu"
+        aria-label={t("account.openMenu")}
         className="flex h-9 items-center gap-2 border bg-background px-2 text-sm transition-colors hover:bg-muted aria-expanded:bg-muted"
       >
         <span className="flex size-6 items-center justify-center bg-foreground text-xs font-semibold text-background">
@@ -110,17 +119,23 @@ function UserMenu() {
         <DropdownMenuLabel>
           <span className="block max-w-64 truncate text-foreground">{user.email}</span>
           <span className="mt-0.5 block uppercase">
-            {user.role === "admin" ? "Administrator" : "User"}
+            {user.role === "admin" ? t("account.administrator") : t("account.user")}
           </span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => window.open("/docs", "_blank", "noopener,noreferrer")}>
           <BookOpen />
-          API reference
+          {t("account.apiReference")}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onClick={() => window.open(APP_REPOSITORY.url, "_blank", "noopener,noreferrer")}
+        >
+          <ExternalLink />
+          {APP_REPOSITORY.name}
         </DropdownMenuItem>
         <DropdownMenuItem onClick={() => void logout()}>
           <LogOut />
-          Sign out
+          {t("account.signOut")}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -129,6 +144,7 @@ function UserMenu() {
 
 function AppHeader() {
   const { user } = useAuth();
+  const { t } = useI18n();
   if (!user) return null;
   const items = user.role === "admin" ? ADMIN_NAV : USER_NAV;
 
@@ -138,7 +154,7 @@ function AppHeader() {
         <Link
           to={homePathFor(user)}
           className="flex shrink-0 items-center gap-2.5"
-          aria-label="OcrPlane home"
+          aria-label={t("nav.home")}
         >
           <span className="flex size-8 items-center justify-center bg-foreground text-background">
             <ScanText className="size-4" />
@@ -147,6 +163,21 @@ function AppHeader() {
         </Link>
         <Navigation items={items} />
         <div className="ml-auto flex items-center gap-2">
+          <a
+            href={APP_REPOSITORY.url}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={t("common.projectRepository")}
+            title={APP_REPOSITORY.url}
+            className={cn(
+              buttonVariants({ variant: "ghost" }),
+              "hidden h-9 gap-2 px-2 text-muted-foreground md:inline-flex",
+            )}
+          >
+            <ExternalLink className="size-4" />
+            <span className="hidden xl:inline">{APP_REPOSITORY.name}</span>
+          </a>
+          <LanguageToggle />
           <ThemeToggle />
           <UserMenu />
         </div>
@@ -167,12 +198,13 @@ function Page({ children }: { children: ReactNode }) {
 }
 
 function RouteFallback() {
+  const { t } = useI18n();
   return (
     <div
       className="flex min-h-[40vh] items-center justify-center text-sm text-muted-foreground"
       role="status"
     >
-      Loading workspace
+      {t("common.loadingWorkspace")}
     </div>
   );
 }

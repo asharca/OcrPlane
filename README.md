@@ -1,13 +1,14 @@
 # OcrPlane
 
-一个基于 [MineRU](https://github.com/opendatalab/MinerU) 的 OCR 文档解析服务，提供 Web 界面和 REST API，支持 PDF、图片等多种格式的文档识别与结构化提取。
+一个支持多 OCR Provider 的文档解析服务，提供中英文 Web 界面和 REST API，可通过 [MineRU](https://github.com/opendatalab/MinerU) 或本地 [Unlimited-OCR](https://github.com/baidu/Unlimited-OCR) vLLM 服务完成文档识别与结构化提取。管理员维护各服务连接和默认值，用户可以在每次 Web 上传、全量 Re-OCR 或 API 调用时自由选择 Provider 与模型；旧客户端不传选择参数时继续使用管理员默认值。
 
 ## 功能特性
 
-- 📄 **多格式支持**：PDF、PNG、JPG、JPEG、JP2、WebP、TIFF、BMP、GIF、DOCX、PPTX、XLSX
+- 🧠 **逐任务多模型选择**：内置 MineRU 与本地 Unlimited-OCR vLLM Provider，Web 与 API 均可逐次选择，默认保持 MineRU 兼容行为
+- 📄 **多格式支持**：MineRU 支持 PDF、PNG、JPG、JPEG、JP2、WebP、TIFF、BMP、GIF、DOCX、PPTX、XLSX；Unlimited-OCR 支持 PDF 和常见静态图片
 - 🚀 **异步 & 同步接口**：支持提交任务后轮询结果，也支持直接同步等待
-- 👤 **用户工作台**：普通用户可通过 Web 上传识别、查看自己的识别记录，并按 API Key 查看调用量与历史
-- 🛡️ **管理员控制台**：统一管理用户角色与封禁状态、全站 API Key、识别任务、MineRU 配置、注册与 Key 配额
+- 👤 **中英文用户工作台**：普通用户可选择识别模型、上传文件、查看自己的识别记录，并按 API Key 查看调用量与历史
+- 🛡️ **管理员控制台**：统一管理用户角色与封禁状态、全站 API Key、OCR 服务连接、默认模型、注册与 Key 配额
 - 🔁 **文件去重缓存**：相同文件（SHA-256 哈希）自动复用已有结果，无需重复解析
 - 📐 **公式 & 表格识别**：可开关的公式、表格结构化提取
 - 📝 **Markdown 输出**：结果以 Markdown 格式返回，提取图片落盘并通过鉴权 URL 提供
@@ -21,7 +22,7 @@
 | 运行时 | [Bun](https://bun.sh) |
 | 后端框架 | [Hono](https://hono.dev) + Zod OpenAPI |
 | 数据库 | Bun SQLite (WAL 模式) |
-| PDF 渲染 | [pdf-lib](https://pdf-lib.js.org) |
+| PDF 处理 | [pdf-lib](https://pdf-lib.js.org) + Poppler (`pdftoppm`) |
 | 图像处理 | [Sharp](https://sharp.pixelplumbing.com) |
 | 前端 | React 19 + Vite + Tailwind CSS v4 |
 | 容器化 | Docker + Docker Compose |
@@ -73,7 +74,8 @@ bunx lefthook install
 ### 前置条件
 
 - [Bun](https://bun.sh) >= 1.0
-- 一个已部署的 [MineRU](https://github.com/opendatalab/MinerU) 服务（当前已验证 MineRU `3.2.1`、`protocol_version=2`，默认地址 `http://10.0.10.2:8001`）
+- 一个已部署的 [MineRU](https://github.com/opendatalab/MinerU) 服务（默认 Provider；当前已验证 MineRU `3.2.1`、`protocol_version=2`，默认地址 `http://10.0.10.2:8001`）；或按官方 recipe 部署的本地 [Unlimited-OCR vLLM](https://recipes.vllm.ai/baidu/Unlimited-OCR) 服务
+- 使用 Unlimited-OCR 处理 PDF 时需要 Poppler；Docker 镜像已包含 `poppler-utils`，裸机开发环境需自行安装
 
 ### 本地开发
 
@@ -121,6 +123,10 @@ bun run dev:web
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `MINERU_URL` | `http://10.0.10.2:8001` | MineRU 服务地址 |
+| `UNLIMITED_OCR_URL` | `http://127.0.0.1:8000/v1` | 本地 Unlimited-OCR OpenAI-compatible vLLM 服务地址 |
+| `UNLIMITED_OCR_MODEL` | `baidu/Unlimited-OCR` | vLLM 暴露的 Unlimited-OCR 模型名 |
+| `UNLIMITED_OCR_API_KEY` | 空 | 可选的本地 vLLM Bearer Token；仅从环境变量读取，不通过管理 API 返回 |
+| `UNLIMITED_OCR_MAX_*` | 见 `.env.example` | PDF、图片、响应大小与并发资源保护；提高上限会增加资源压力 |
 | `DB_PATH` | `./data/ocr.db` | SQLite 数据库文件路径 |
 | `PORT` | `3001` | 后端监听端口 |
 | `UPLOAD_DIR` | `./uploads` | 上传文件存储目录 |
@@ -128,13 +134,50 @@ bun run dev:web
 | `BETTER_AUTH_URL` | `http://localhost:5173` | Better Auth 对外基础地址 |
 | `CORS_ORIGIN` | `http://localhost:5173` | 允许携带会话的浏览器来源，多个值用逗号分隔 |
 
-MineRU 地址、识别后端、模型服务地址、默认语言、解析方式、公式/表格/图片分析、上传大小、注册开关和每用户 Key 上限均在管理员控制台中维护。环境变量 `MINERU_URL` 只作为尚未保存系统配置时的初始回退值。
+OCR 服务地址、可用模型默认值及通用识别选项由管理员在控制台维护；可选的 Unlimited-OCR Bearer Token 仅通过服务器环境变量 `UNLIMITED_OCR_API_KEY` 配置。用户只会看到非敏感的 Provider/模型目录，并可逐任务覆盖默认 Provider/模型；endpoint 和服务密钥不会通过普通用户接口返回，也不能由上传请求覆盖。`MINERU_URL`、`UNLIMITED_OCR_URL` 和 `UNLIMITED_OCR_MODEL` 只用于初始化尚未保存的系统配置；管理员已保存的设置优先，修改环境变量不会覆盖数据库中的设置。
 
 OcrPlane 通过 MineRU `/health` 校验 `protocol_version=2`。识别任务不设置客户端总超时，持续跟随 MineRU 的 `pending → processing → completed / failed` 状态。单次网络请求仍有超时保护，并会对网络错误和服务端 5xx 响应重试。
 
 > MineRU 监听 `0.0.0.0` 或 `::` 时，默认禁用 `*-http-client` 后端及 `server_url`。确需使用远程 OpenAI-compatible 模型服务时，须在可信网络中评估 SSRF 风险后，以 `--allow-public-http-client` 启动 MineRU。
 
 > JP2 文件可上传、识别和下载；源文件预览与旋转依赖浏览器和图像运行库支持，OcrPlane 当前不提供跨平台 JP2 预览。
+
+### OCR Provider 能力差异
+
+| 能力 | MineRU | 本地 Unlimited-OCR vLLM |
+|------|--------|-------------------------|
+| 输入 | PDF、常见图片、XLS/XLSX、DOCX、PPTX | PDF、单页/静态图片；动画 GIF 和多页 TIFF 会明确拒绝 |
+| 输出 | Markdown、内容块和坐标信息 | Markdown、由 grounding token 归一化的内容块和坐标信息 |
+| 用户逐任务选择 | MineRU backend/model | vLLM 暴露的模型名 |
+| 管理设置 | endpoint、默认 backend、语言、解析方式、公式/表格开关 | endpoint、默认模型名 |
+
+vLLM >= 0.25.0 已原生支持 Unlimited-OCR。官方专用镜像是推荐且已验证的部署方式，但不是唯一选择；使用其他包含该原生实现的 vLLM >= 0.25.0 构建时，仍须完整保留[官方 recipe](https://recipes.vllm.ai/baidu/Unlimited-OCR) 的服务端 logits processor、缓存开关和请求端解码参数，不能按普通聊天模型简化。建议使用至少 8 GB 显存的 NVIDIA GPU。专用镜像默认基于 CUDA 13.0，宿主机 NVIDIA 驱动必须兼容；Hopper + CUDA 12.9 可选用官方 `unlimited-ocr-cu129` 镜像。详细部署见 [DOCKER.md](./DOCKER.md#可选部署本地-unlimited-ocr-vllm)。
+
+Apple Silicon Mac 不能运行上述 CUDA 容器。仓库另提供实验性的
+`packages/server/src/scripts/unlimited-ocr-mlx-server.py`，可用 MLX-VLM 加载由百度官方
+权重在本机转换出的 4-bit 副本，并暴露相同的 OpenAI-compatible API。该路径不是百度
+官方部署方案；默认使用单张 1024 视图、关闭动态裁剪来控制 16 GB Mac 的内存峰值，
+因此输出质量和 grounding 坐标不保证与官方 BF16/vLLM 一致。安装、转换和启动命令见
+[DOCKER.md 的 Apple Silicon 章节](./DOCKER.md#实验性apple-silicon-本机部署非-docker)。
+
+> **当前 PDF 行为**：OcrPlane 会先用 Poppler 将 PDF 转成页面图片，再把每一页作为独立的单图请求发送，使用 `<image>document parsing.` 和 `window_size=128`。这不是 Unlimited-OCR 原生的 one-shot 多页解析，页间上下文不会保留。只有未来将多页合并为同一个多图请求时，才应按官方 recipe 改用 `window_size=1024`。
+
+本地适配器默认一次只处理 1 份 Unlimited-OCR 文档，并限制 PDF 最多 50 页、转图总量 512 MiB，以及单次模型响应 4 MiB；超限任务会明确失败并清理临时文件。可通过 `UNLIMITED_OCR_MAX_*` 环境变量调整，完整列表见 `packages/server/.env.example`。
+
+### Re-OCR 与结果来源
+
+- **全量 Re-OCR** 可重新选择 Provider 与模型；未指定时使用管理员默认值，并覆盖该任务当前保存的结果。
+- **局部页 Re-OCR/旋转** 沿用任务记录的 Provider 与模型，且只有识别配置指纹仍一致时才允许执行；管理员修改 endpoint 或其他识别设置后应先做一次全量 Re-OCR。该限制用于避免同一任务混入不同模型来源的页面结果，并防止结果来源与缓存指纹不一致。
+
+### 升级提示
+
+本次多 Provider 更新包含兼容性影响，升级前请先备份 SQLite 数据库：
+
+- 数据库迁移是 additive migration，只新增任务 Provider、模型、缓存指纹和 API 页范围来源字段，不删除旧列或旧任务。
+- 新版本可读取旧设置并继续默认使用 MineRU；但新版本保存设置后，旧版本会因无法识别新增的严格 settings 字段而不能直接读取。需要回滚应用时，请同时恢复升级前的数据库备份。
+- OCR 缓存现在包含 Provider 与识别配置指纹。升级后，相同文件在对应新指纹下首次提交会 cache miss 并重新识别；旧缓存和任务记录不会被删除。
+- 全量 Re-OCR 会覆盖任务现有识别结果；执行前如需保留旧结果，请先另行导出或备份。
+- 手动旋转会直接修改 OcrPlane 保存的源文件，这是已有行为，并非本次多 Provider 更新新增的行为。
 
 ## API 接口概览
 
@@ -152,9 +195,20 @@ POST /upload
 Content-Type: multipart/form-data
 
 file=<文件>
+ocr_provider=unlimited-ocr-vllm   # 可选；不传则使用系统默认
+ocr_model=baidu/Unlimited-OCR     # 可选；必须与所选 Provider 兼容
 ```
 
-识别参数由管理员统一配置。返回任务 ID 后，可通过 `GET /tasks/{id}` 轮询结果。
+服务地址由管理员统一配置，可选的 Unlimited-OCR 服务密钥由服务器环境变量提供；Provider/模型可由当前用户逐任务选择。返回任务 ID 后，可通过 `GET /tasks/{id}` 轮询结果。
+
+#### 查询可选 OCR Provider 与默认模型
+
+```http
+GET /api/ocr-options
+Authorization: Bearer mk_xxxxxxxxxxxxxxxx
+```
+
+该接口仅返回 Provider ID、显示名、默认模型和可选模型，不返回 endpoint 或 API Key。网页登录 Session 也可调用。
 
 #### 提交解析任务（API 使用）
 
@@ -164,11 +218,13 @@ Content-Type: multipart/form-data
 Authorization: Bearer mk_xxxxxxxxxxxxxxxx
 
 file=<文件>
+ocr_provider=mineru       # 可选：mineru / unlimited-ocr-vllm
+ocr_model=pipeline        # MineRU backend，或 Unlimited-OCR 模型名
 start_page_id=0           # 起始页（0-indexed）
 end_page_id=5             # 结束页（0-indexed）
 ```
 
-OCR 引擎参数由管理员统一配置，调用方不能逐请求覆盖 MineRU 地址或识别策略。
+调用方可逐请求选择 Provider 与模型；省略时使用管理员默认值。调用方不能覆盖服务地址、密钥、语言或其他管理员识别策略。
 
 #### 同步解析（阻塞等待结果）
 
@@ -178,7 +234,7 @@ Content-Type: multipart/form-data
 Authorization: Bearer mk_xxxxxxxxxxxxxxxx
 
 file=<文件>
-# 其余参数同 /api/parse
+# 其余参数（包括 ocr_provider、ocr_model）同 /api/parse
 ```
 
 直接返回解析结果，适合小文件或对延迟不敏感的场景。大文件可能耗时数分钟。
@@ -212,6 +268,8 @@ GET /files/{filename}
   "status": "completed",
   "original_name": "document.pdf",
   "source": "api",
+  "ocr_provider": "unlimited-ocr-vllm",
+  "ocr_model": "baidu/Unlimited-OCR",
   "api_key": {
     "id": "key-uuid",
     "name": "production-imports",
@@ -246,6 +304,7 @@ OcrPlane/
 │   │   └── src/
 │   │       ├── routes/     # 上传、任务、Key、管理员与 OpenAPI 路由
 │   │       ├── mineru.ts   # MineRU 调用与手动旋转
+│   │       ├── ocr/        # OCR Provider、Unlimited-OCR 适配与 PDF 转图
 │   │       └── db.ts       # SQLite 数据库与预编译语句
 │   └── web/                # 前端（React + Vite）
 │       └── src/
@@ -257,7 +316,7 @@ OcrPlane/
 
 ## 文件去重
 
-每次上传文件时都会计算 SHA-256 哈希。若数据库中已存在相同哈希的 `completed` 任务，直接返回缓存结果，不再重复解析。
+每次上传文件时都会计算 SHA-256 哈希，并结合 Provider、模型、识别设置及页范围生成配置指纹。只有文件哈希和配置指纹均匹配已有 `completed` 任务时才复用结果，避免 MineRU 与 Unlimited-OCR 或不同模型配置之间错误共享缓存。
 
 ## 许可证
 

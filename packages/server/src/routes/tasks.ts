@@ -2,15 +2,22 @@ import { existsSync, unlinkSync } from "node:fs";
 import { extname, join } from "node:path";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
+import { PDFDocument } from "pdf-lib";
 import db, { type ContentBlock, type OcrTask, stmt } from "../db.ts";
 import { isAdminSession } from "../middleware/index.ts";
-import { extractPdfPages, parseFile, rotateFile } from "../mineru.ts";
-import { getSystemSettings } from "../settings.ts";
+import { extractPdfPages, rotateFile } from "../mineru.ts";
+import { createOcrProvider, parseDocument, validateProviderInput } from "../ocr/service.ts";
+import type { OcrParseOptions } from "../ocr/types.ts";
+import {
+  getSystemSettings,
+  ocrModelFor,
+  recognitionFingerprint,
+  withOcrSelection,
+} from "../settings.ts";
 import {
   cleanFile,
   getUserId,
   MIME_MAP,
-  parseOptionsFromSettings,
   processTask,
   serializeTask,
   UPLOAD_DIR,
@@ -92,6 +99,30 @@ function taskApiKey(task: OcrTask) {
   };
 }
 
+function recordReprocessFailure(task: OcrTask, message: string): void {
+  if (task.status !== "completed") {
+    stmt.setError.run({ $id: task.id, $error: message });
+    return;
+  }
+
+  // Parsing has not replaced the result yet, so restore the result's original
+  // provenance and completed state instead of turning a valid historical
+  // result into a failed task (or associating it with the new fingerprint).
+  stmt.restoreCompletedAfterReprocessFailure.run({
+    $id: task.id,
+    $backend: task.backend,
+    $lang: task.lang,
+    $ocr_provider: task.ocr_provider,
+    $ocr_model: task.ocr_model,
+    $config_fingerprint: task.config_fingerprint,
+    $start_page_id: task.start_page_id,
+    $end_page_id: task.end_page_id,
+    $config_version: task.config_version,
+    $error: message,
+    $completed_at: task.completed_at,
+  });
+}
+
 interface TaskQueryFilters {
   source?: "web" | "api";
   status?: OcrTask["status"];
@@ -147,7 +178,8 @@ function queryTasks(
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
   const snippet = filters.searchPattern ? "snippet(tasks_fts, 2, '', '', '…', 15)" : "NULL";
   const selectSql = `
-    SELECT t.id, t.filename, t.original_name, t.status, t.source, t.backend, t.lang,
+    SELECT t.id, t.filename, t.original_name, t.status, t.source, t.ocr_provider, t.ocr_model,
+           t.backend, t.lang,
            t.progress, t.error, t.created_at, t.completed_at, t.file_size, t.api_key_id,
            u.email AS owner_email, k.name AS api_key_name, k.key_prefix AS api_key_prefix,
            k.revoked_at AS api_key_revoked_at, ${snippet} AS fts_snippet
@@ -253,6 +285,8 @@ tasksApp.openapi(listTasksRoute, (c) => {
       original_name: task.original_name,
       status: task.status,
       source: task.source,
+      ocr_provider: task.ocr_provider,
+      ocr_model: task.ocr_model,
       backend: task.backend,
       lang: task.lang,
       progress: task.progress,
@@ -417,7 +451,7 @@ const reprocessRoute = createRoute({
   tags: ["Tasks"],
   summary: "Reprocess task",
   description:
-    "Re-run OCR on the task's file. Optionally rotate by a specific angle before re-processing. For PDFs, use page_index to only re-OCR a single page.",
+    "Re-run OCR on the task's file. A full reprocess may select a configured provider/model. Optionally rotate by a specific angle before re-processing. For PDFs, use page_indices to only re-OCR selected pages.",
   request: {
     params: z.object({
       id: z.string().uuid(),
@@ -439,8 +473,16 @@ const reprocessRoute = createRoute({
         },
       },
     },
+    400: {
+      description: "Invalid reprocessing options",
+      content: { "application/json": { schema: ErrorSchema } },
+    },
     404: {
       description: "Not found",
+      content: { "application/json": { schema: ErrorSchema } },
+    },
+    409: {
+      description: "Selected OCR provider does not support the requested reprocessing mode",
       content: { "application/json": { schema: ErrorSchema } },
     },
   },
@@ -454,7 +496,113 @@ tasksApp.openapi(reprocessRoute, async (c) => {
   if (!existsSync(filePath)) return c.json({ error: "Source file not found" }, 404);
 
   const body = c.req.valid("json");
-  const settings = getSystemSettings();
+  const configuredSettings = getSystemSettings();
+
+  const isPdfTask = extname(task.original_name).toLowerCase() === ".pdf";
+  const validAngles = new Set([0, 90, 180, 270]);
+  if (body.rotate !== undefined && !validAngles.has(body.rotate)) {
+    return c.json({ error: "Rotation must be 0, 90, 180, or 270 degrees" }, 400);
+  }
+  const rotationPageIndices: number[] = [];
+  for (const [page, angle] of Object.entries(body.rotations ?? {})) {
+    if (!/^(?:0|[1-9]\d*)$/.test(page) || !validAngles.has(angle)) {
+      return c.json(
+        {
+          error:
+            "Per-page rotations require non-negative integer page indices and 0/90/180/270 degree angles",
+        },
+        400,
+      );
+    }
+    rotationPageIndices.push(Number(page));
+  }
+  const requestedPageIndices = [
+    ...(body.page_indices ?? []),
+    ...(body.rotate_pages ?? []),
+    ...rotationPageIndices,
+  ];
+  if (!isPdfTask && requestedPageIndices.length > 0) {
+    return c.json({ error: "Page-specific Re-OCR options require a PDF source file" }, 400);
+  }
+  const hasPageSpecificReprocess =
+    isPdfTask &&
+    (Boolean(body.page_indices?.length) ||
+      Boolean(body.rotations && Object.keys(body.rotations).length > 0) ||
+      Boolean(body.rotate_pages?.length));
+
+  // With no explicit selection, a partial reprocess keeps the task's original
+  // provider/model. This avoids coupling historical page repair to a later
+  // administrator change of the system default. Other recognition settings
+  // still come from the current configuration and are checked by fingerprint.
+  const selection =
+    hasPageSpecificReprocess && body.ocr_provider === undefined && body.ocr_model === undefined
+      ? { ocr_provider: task.ocr_provider, ocr_model: task.ocr_model ?? undefined }
+      : { ocr_provider: body.ocr_provider, ocr_model: body.ocr_model };
+  let settings: typeof configuredSettings;
+  try {
+    settings = withOcrSelection(configuredSettings, selection);
+  } catch {
+    return c.json({ error: "Invalid OCR provider or model" }, 400);
+  }
+
+  // Reprocessing can mutate both the source file (rotation) and the stored task
+  // metadata. Reject an input unsupported by the effective provider before
+  // performing any of those mutations.
+  try {
+    validateProviderInput(settings, task.original_name);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Unsupported OCR input";
+    return c.json({ error: message }, 409);
+  }
+
+  const currentModel = ocrModelFor(settings);
+  const persistedPageRange = hasPageSpecificReprocess
+    ? {
+        start_page_id: task.start_page_id ?? undefined,
+        end_page_id: task.end_page_id ?? undefined,
+      }
+    : {};
+  const currentFingerprint = recognitionFingerprint(settings, persistedPageRange);
+
+  // A partial result is merged with blocks produced by the task's original
+  // recognition configuration. Mixing providers/models/settings would make
+  // the resulting document look like a complete result for the new cache
+  // fingerprint, so require a full reprocess when provenance differs.
+  if (
+    hasPageSpecificReprocess &&
+    (task.ocr_provider !== settings.ocr_provider ||
+      task.ocr_model !== currentModel ||
+      task.config_fingerprint !== currentFingerprint)
+  ) {
+    return c.json(
+      {
+        error:
+          "Partial-page Re-OCR requires the task's original OCR provider, model, and recognition settings; run a full reprocess to use the current configuration",
+      },
+      409,
+    );
+  }
+
+  const provider = createOcrProvider(settings);
+  if (hasPageSpecificReprocess && !provider.capabilities.boundingBoxes) {
+    return c.json({ error: "The selected OCR provider does not support partial-page Re-OCR" }, 409);
+  }
+
+  if (isPdfTask && requestedPageIndices.length > 0) {
+    let pageCount: number;
+    try {
+      const source = await PDFDocument.load(await Bun.file(filePath).arrayBuffer());
+      pageCount = source.getPageCount();
+    } catch {
+      return c.json({ error: "Unable to validate the source PDF page range" }, 400);
+    }
+    if (requestedPageIndices.some((pageIndex) => pageIndex >= pageCount)) {
+      return c.json(
+        { error: `Page index is outside the source PDF's ${pageCount}-page range` },
+        400,
+      );
+    }
+  }
 
   if (body.rotations && Object.keys(body.rotations).length > 0) {
     for (const [pageStr, angle] of Object.entries(body.rotations)) {
@@ -474,11 +622,16 @@ tasksApp.openapi(reprocessRoute, async (c) => {
     await rotateFile(filePath, body.rotate, body.rotate_pages);
   }
 
-  const options = parseOptionsFromSettings(settings);
+  const options: OcrParseOptions = {};
   stmt.setConfig.run({
     $id: task.id,
     $backend: settings.backend,
     $lang: settings.lang,
+    $ocr_provider: settings.ocr_provider,
+    $ocr_model: currentModel,
+    $config_fingerprint: currentFingerprint,
+    $start_page_id: hasPageSpecificReprocess ? task.start_page_id : null,
+    $end_page_id: hasPageSpecificReprocess ? task.end_page_id : null,
     $config_version: settings.version,
   });
 
@@ -494,7 +647,12 @@ tasksApp.openapi(reprocessRoute, async (c) => {
         options.onProgress = (progress) => {
           stmt.setProgress.run({ $id: task.id, $progress: JSON.stringify(progress) });
         };
-        const result = await parseFile(tmpPath, task.original_name, options);
+        const result = await parseDocument(tmpPath, task.original_name, settings, options);
+        if (result.contentList.length === 0) {
+          throw new Error(
+            "Partial-page Re-OCR returned no positioned content blocks; the existing result was preserved",
+          );
+        }
 
         const pageIndexSet = new Set(pageIndices);
         const existingBlocks: ContentBlock[] = task.content_list
@@ -548,7 +706,7 @@ tasksApp.openapi(reprocessRoute, async (c) => {
         stmt.setProgress.run({ $id: task.id, $progress: null });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        stmt.setError.run({ $id: task.id, $error: message });
+        recordReprocessFailure(task, message);
         stmt.setProgress.run({ $id: task.id, $progress: null });
       } finally {
         if (tmpPath)
@@ -572,7 +730,13 @@ tasksApp.openapi(reprocessRoute, async (c) => {
   }
 
   stmt.setStatus.run({ $id: task.id, $status: "pending" });
-  processTask({ id: task.id, original_name: task.original_name }, filePath, options);
+  processTask(
+    { id: task.id, original_name: task.original_name },
+    filePath,
+    settings,
+    options,
+    task.status === "completed" ? (message) => recordReprocessFailure(task, message) : undefined,
+  );
 
   return c.json({ id: task.id, status: "pending", message: "Reprocessing started" }, 200);
 });

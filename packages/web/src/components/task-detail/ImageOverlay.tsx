@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { TransformComponent, TransformWrapper } from "react-zoom-pan-pinch";
+import { useI18n } from "@/contexts/I18nContext";
 import type { ContentBlock } from "../../api.ts";
 import { typeColor } from "./utils.tsx";
 
@@ -20,6 +21,7 @@ export function ImageOverlay({
   onClick,
   rotation,
 }: ImageOverlayProps) {
+  const { t } = useI18n();
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
 
   useEffect(() => {
@@ -31,7 +33,7 @@ export function ImageOverlay({
   if (!imgSize)
     return (
       <div className="flex h-full items-center justify-center bg-white text-muted-foreground">
-        Loading image...
+        {t("task.loadingImage")}
       </div>
     );
 
@@ -79,7 +81,7 @@ export function ImageOverlay({
                     style={{ cursor: "pointer" }}
                     role="button"
                     tabIndex={0}
-                    aria-label={`Region ${i + 1}: ${block.type}`}
+                    aria-label={t("task.regionLabel", { number: i + 1, type: block.type })}
                     onMouseEnter={() => onHover(i)}
                     onMouseLeave={() => onHover(null)}
                     onFocus={() => onHover(i)}

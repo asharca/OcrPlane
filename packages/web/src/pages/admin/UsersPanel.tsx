@@ -47,6 +47,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useAuth } from "@/contexts/AuthContext";
+import { type Locale, useI18n } from "@/contexts/I18nContext";
 import { cn } from "@/lib/utils";
 
 type RoleFilter = "all" | "user" | "admin";
@@ -61,47 +62,78 @@ interface PendingAction {
   destructive?: boolean;
 }
 
-function formatDate(value: string | null, fallback = "Never"): string {
+function passwordResetCopy(locale: Locale) {
+  if (locale === "zh-CN") {
+    return {
+      reset: "重置密码",
+      description: (email: string) => `为 ${email} 设置新密码。其当前 Web 会话将被注销。`,
+      newPassword: "新密码",
+      failed: "重置密码失败",
+      notice: (email: string) => `已为 ${email} 重置密码`,
+    };
+  }
+  return {
+    reset: "Reset password",
+    description: (email: string) =>
+      `Set a new password for ${email}. Their active web sessions will be signed out.`,
+    newPassword: "New password",
+    failed: "Failed to reset password",
+    notice: (email: string) => `Password reset for ${email}`,
+  };
+}
+
+function formatDate(value: string | null, fallback: string): string {
   return value ? dayjs(value).format("YYYY-MM-DD HH:mm") : fallback;
 }
 
 function UserIdentity({ user }: { user: AdminUser }) {
+  const { t } = useI18n();
   return (
     <div className="min-w-0">
-      <p className="truncate text-sm font-medium">{user.name || "Unnamed user"}</p>
+      <p className="truncate text-sm font-medium">{user.name || t("common.unnamedUser")}</p>
       <p className="truncate text-xs text-muted-foreground">{user.email}</p>
     </div>
   );
 }
 
 function RoleBadge({ role }: { role: AdminUser["role"] }) {
+  const { t } = useI18n();
   return (
     <Badge variant={role === "admin" ? "default" : "secondary"}>
       {role === "admin" ? <ShieldCheck /> : <UserRound />}
-      {role === "admin" ? "Admin" : "User"}
+      {role === "admin" ? t("users.admin") : t("common.user")}
     </Badge>
   );
 }
 
 function StatusBadge({ banned }: { banned: boolean }) {
-  return <Badge variant={banned ? "destructive" : "outline"}>{banned ? "Banned" : "Active"}</Badge>;
+  const { t } = useI18n();
+  return (
+    <Badge variant={banned ? "destructive" : "outline"}>
+      {banned ? t("common.banned") : t("common.active")}
+    </Badge>
+  );
 }
 
 function taskUrl(user: AdminUser): string {
   return `/history?user_id=${encodeURIComponent(user.id)}`;
 }
 
-function userAction(user: AdminUser, kind: "role" | "ban"): PendingAction {
+function userAction(
+  user: AdminUser,
+  kind: "role" | "ban",
+  t: ReturnType<typeof useI18n>["t"],
+): PendingAction {
   if (kind === "role") {
     const promote = user.role !== "admin";
     return {
       user,
       updates: { role: promote ? "admin" : "user" },
-      title: promote ? "Promote user" : "Remove administrator access",
+      title: promote ? t("users.promoteTitle") : t("users.removeAdminTitle"),
       description: promote
-        ? `${user.email} will be able to manage all users, keys, tasks, and system configuration.`
-        : `${user.email} will lose access to administrator controls.`,
-      confirmLabel: promote ? "Make administrator" : "Set as user",
+        ? t("users.promoteDescription", { email: user.email })
+        : t("users.removeAdminDescription", { email: user.email }),
+      confirmLabel: promote ? t("users.makeAdmin") : t("users.setUser"),
       destructive: !promote,
     };
   }
@@ -110,11 +142,11 @@ function userAction(user: AdminUser, kind: "role" | "ban"): PendingAction {
   return {
     user,
     updates: { banned: ban },
-    title: ban ? "Ban user" : "Restore user access",
+    title: ban ? t("users.banTitle") : t("users.restoreTitle"),
     description: ban
-      ? `${user.email} will be signed out and their API keys will stop authenticating.`
-      : `${user.email} will be able to sign in and use active API keys again.`,
-    confirmLabel: ban ? "Ban user" : "Unban user",
+      ? t("users.banDescription", { email: user.email })
+      : t("users.restoreDescription", { email: user.email }),
+    confirmLabel: ban ? t("users.ban") : t("users.unban"),
     destructive: ban,
   };
 }
@@ -128,10 +160,12 @@ function UserActions({
   onAction: (action: PendingAction) => void;
   onResetPassword: (user: AdminUser) => void;
 }) {
+  const { locale, t } = useI18n();
+  const passwordCopy = passwordResetCopy(locale);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label={`Manage ${user.email}`}
+        aria-label={t("users.manage", { email: user.email })}
         className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "size-8")}
       >
         <MoreHorizontal />
@@ -139,20 +173,20 @@ function UserActions({
       <DropdownMenuContent>
         <DropdownMenuItem onClick={() => onResetPassword(user)}>
           <RotateCcwKey />
-          Reset password
+          {passwordCopy.reset}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => onAction(userAction(user, "role"))}>
+        <DropdownMenuItem onClick={() => onAction(userAction(user, "role", t))}>
           {user.role === "admin" ? <ShieldOff /> : <ShieldCheck />}
-          {user.role === "admin" ? "Set as user" : "Make administrator"}
+          {user.role === "admin" ? t("users.setUser") : t("users.makeAdmin")}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem
           className={user.banned ? undefined : "text-destructive"}
-          onClick={() => onAction(userAction(user, "ban"))}
+          onClick={() => onAction(userAction(user, "ban", t))}
         >
           {user.banned ? <UserRound /> : <Ban />}
-          {user.banned ? "Unban user" : "Ban user"}
+          {user.banned ? t("users.unban") : t("users.ban")}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -168,6 +202,8 @@ function PasswordResetDialog({
   onClose: () => void;
   onSuccess: (user: AdminUser) => void;
 }) {
+  const { locale, t } = useI18n();
+  const copy = passwordResetCopy(locale);
   const [newPassword, setNewPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [error, setError] = useState("");
@@ -185,11 +221,11 @@ function PasswordResetDialog({
     event.preventDefault();
     if (!user) return;
     if (newPassword.length < 8) {
-      setError("Password must be at least 8 characters");
+      setError(t("auth.passwordTooShort"));
       return;
     }
     if (newPassword !== confirmation) {
-      setError("Passwords do not match");
+      setError(t("auth.passwordMismatch"));
       return;
     }
 
@@ -202,7 +238,7 @@ function PasswordResetDialog({
       setConfirmation("");
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to reset password");
+      setError(err instanceof Error ? err.message : copy.failed);
     } finally {
       setSubmitting(false);
     }
@@ -213,10 +249,8 @@ function PasswordResetDialog({
       <DialogContent>
         <form onSubmit={(event) => void submit(event)} className="contents">
           <DialogHeader>
-            <DialogTitle>Reset password</DialogTitle>
-            <DialogDescription>
-              Set a new password for {user?.email}. Their active web sessions will be signed out.
-            </DialogDescription>
+            <DialogTitle>{copy.reset}</DialogTitle>
+            <DialogDescription>{copy.description(user?.email || "")}</DialogDescription>
           </DialogHeader>
           {error && (
             <Alert variant="destructive">
@@ -224,7 +258,7 @@ function PasswordResetDialog({
             </Alert>
           )}
           <div className="space-y-4">
-            <FormField label="New password" htmlFor="admin-new-password">
+            <FormField label={copy.newPassword} htmlFor="admin-new-password">
               <Input
                 id="admin-new-password"
                 type="password"
@@ -237,7 +271,7 @@ function PasswordResetDialog({
                 disabled={submitting}
               />
             </FormField>
-            <FormField label="Confirm password" htmlFor="admin-confirm-password">
+            <FormField label={t("auth.confirmPassword")} htmlFor="admin-confirm-password">
               <Input
                 id="admin-confirm-password"
                 type="password"
@@ -253,10 +287,10 @@ function PasswordResetDialog({
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={close} disabled={submitting}>
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button type="submit" loading={submitting}>
-              Reset password
+              {copy.reset}
             </Button>
           </DialogFooter>
         </form>
@@ -267,6 +301,7 @@ function PasswordResetDialog({
 
 export function UsersPanel() {
   const { user: currentUser } = useAuth();
+  const { locale, t } = useI18n();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -288,11 +323,11 @@ export function UsersPanel() {
       setUsers(result.users);
       setTotal(result.total);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load users");
+      setError(err instanceof Error ? err.message : t("users.loadFailed"));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void loadUsers();
@@ -319,7 +354,7 @@ export function UsersPanel() {
       setPendingAction(null);
       setNotice("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update user");
+      setError(err instanceof Error ? err.message : t("users.updateFailed"));
       setPendingAction(null);
     } finally {
       setUpdating(false);
@@ -328,16 +363,16 @@ export function UsersPanel() {
 
   if (loading) return <LoadingSkeleton rows={7} />;
   if (error && users.length === 0) {
-    return <ErrorState title="Users unavailable" description={error} retry={loadUsers} />;
+    return <ErrorState title={t("users.unavailable")} description={error} retry={loadUsers} />;
   }
 
   return (
     <div className="space-y-5">
       <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
         <div>
-          <h2 className="font-medium">Users</h2>
+          <h2 className="font-medium">{t("common.users")}</h2>
           <p className="text-sm text-muted-foreground">
-            {total.toLocaleString()} registered accounts
+            {t("users.registered", { count: total.toLocaleString() })}
           </p>
         </div>
         <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-[minmax(14rem,1fr)_auto_auto_auto]">
@@ -345,20 +380,20 @@ export function UsersPanel() {
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               type="search"
-              aria-label="Search users"
-              placeholder="Search name or email"
+              aria-label={t("users.searchAria")}
+              placeholder={t("users.searchPlaceholder")}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               className="h-9 pl-9"
             />
           </div>
           <fieldset className="flex gap-1">
-            <legend className="sr-only">Filter users by role</legend>
+            <legend className="sr-only">{t("users.filterRole")}</legend>
             {(
               [
-                { value: "all", label: "All roles" },
-                { value: "user", label: "Users" },
-                { value: "admin", label: "Admins" },
+                { value: "all", label: t("users.allRoles") },
+                { value: "user", label: t("common.users") },
+                { value: "admin", label: t("users.admins") },
               ] as const
             ).map(({ value, label }) => (
               <Button
@@ -374,12 +409,12 @@ export function UsersPanel() {
             ))}
           </fieldset>
           <fieldset className="flex gap-1">
-            <legend className="sr-only">Filter users by status</legend>
+            <legend className="sr-only">{t("users.filterStatus")}</legend>
             {(
               [
-                { value: "all", label: "All status" },
-                { value: "active", label: "Active" },
-                { value: "banned", label: "Banned" },
+                { value: "all", label: t("users.allStatus") },
+                { value: "active", label: t("common.active") },
+                { value: "banned", label: t("common.banned") },
               ] as const
             ).map(({ value, label }) => (
               <Button
@@ -398,7 +433,7 @@ export function UsersPanel() {
             variant="outline"
             size="icon"
             className="size-9"
-            aria-label="Refresh users"
+            aria-label={t("users.refresh")}
             onClick={() => void loadUsers()}
           >
             <RefreshCw />
@@ -421,9 +456,11 @@ export function UsersPanel() {
       {filtered.length === 0 ? (
         <EmptyState
           icon={Users}
-          title={query || role !== "all" || status !== "all" ? "No matching users" : "No users"}
+          title={
+            query || role !== "all" || status !== "all" ? t("users.noMatches") : t("users.noUsers")
+          }
           description={
-            query || role !== "all" || status !== "all" ? "Adjust the current filters." : undefined
+            query || role !== "all" || status !== "all" ? t("history.adjustFilters") : undefined
           }
         />
       ) : (
@@ -432,13 +469,13 @@ export function UsersPanel() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>User</TableHead>
-                  <TableHead>Role</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Keys</TableHead>
-                  <TableHead className="text-right">Tasks</TableHead>
-                  <TableHead>Last task</TableHead>
-                  <TableHead>Joined</TableHead>
+                  <TableHead>{t("common.user")}</TableHead>
+                  <TableHead>{t("users.role")}</TableHead>
+                  <TableHead>{t("common.status")}</TableHead>
+                  <TableHead className="text-right">{t("common.keys")}</TableHead>
+                  <TableHead className="text-right">{t("common.tasks")}</TableHead>
+                  <TableHead>{t("users.lastTask")}</TableHead>
+                  <TableHead>{t("users.joined")}</TableHead>
                   <TableHead className="w-20" />
                 </TableRow>
               </TableHeader>
@@ -457,16 +494,16 @@ export function UsersPanel() {
                     <TableCell className="text-right tabular-nums">{user.active_keys}</TableCell>
                     <TableCell className="text-right tabular-nums">{user.task_count}</TableCell>
                     <TableCell className="text-muted-foreground">
-                      {formatDate(user.last_task_at)}
+                      {formatDate(user.last_task_at, t("common.never"))}
                     </TableCell>
                     <TableCell className="text-muted-foreground">
-                      {formatDate(user.created_at)}
+                      {formatDate(user.created_at, t("common.never"))}
                     </TableCell>
                     <TableCell>
                       <div className="flex justify-end gap-1">
                         <Link
                           to={taskUrl(user)}
-                          aria-label={`View tasks for ${user.email}`}
+                          aria-label={t("users.viewTasksFor", { email: user.email })}
                           className={cn(
                             buttonVariants({ variant: "ghost", size: "icon" }),
                             "size-8",
@@ -502,14 +539,14 @@ export function UsersPanel() {
                 <div className="grid grid-cols-2 gap-3 border-y py-3 text-sm">
                   <div className="flex items-center gap-2">
                     <KeyRound className="size-3.5 text-muted-foreground" />
-                    <span>{user.active_keys} active keys</span>
+                    <span>{t("users.activeKeys", { count: user.active_keys })}</span>
                   </div>
                   <div>
-                    <span className="text-muted-foreground">Tasks </span>
+                    <span className="text-muted-foreground">{t("common.tasks")} </span>
                     <span className="tabular-nums">{user.task_count}</span>
                   </div>
                   <div className="col-span-2 text-xs text-muted-foreground">
-                    Last task {formatDate(user.last_task_at).toLowerCase()}
+                    {t("users.lastTask")} {formatDate(user.last_task_at, t("common.never"))}
                   </div>
                 </div>
                 <div className="flex items-center justify-end gap-2">
@@ -517,7 +554,7 @@ export function UsersPanel() {
                     to={taskUrl(user)}
                     className={buttonVariants({ variant: "outline", size: "sm" })}
                   >
-                    View tasks
+                    {t("users.viewTasks")}
                   </Link>
                   {user.id !== currentUser?.id && (
                     <UserActions
@@ -544,7 +581,7 @@ export function UsersPanel() {
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setPendingAction(null)} disabled={updating}>
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button
               variant={pendingAction?.destructive ? "destructive" : "default"}
@@ -561,7 +598,7 @@ export function UsersPanel() {
         onClose={() => setPasswordTarget(null)}
         onSuccess={(user) => {
           setError("");
-          setNotice(`Password reset for ${user.email}`);
+          setNotice(passwordResetCopy(locale).notice(user.email));
         }}
       />
     </div>

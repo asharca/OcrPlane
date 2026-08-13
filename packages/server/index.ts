@@ -42,6 +42,7 @@ app.all("/api/auth/*", (c) => {
 app.use("/upload", sessionMiddleware);
 app.use("/api/parse", authMiddleware);
 app.use("/api/parse/sync", authMiddleware);
+app.use("/api/ocr-options", authMiddleware);
 app.use("/tasks", authMiddleware);
 app.use("/tasks/*", authMiddleware);
 app.use("/files/*", authMiddleware);
@@ -59,7 +60,7 @@ app.get("/*", serveStatic({ root: webDistPath, rewriteRequestPath: () => "/index
 
 if (import.meta.main) {
   console.log(`OcrPlane running at http://0.0.0.0:${PORT}`);
-  console.log("MineRU endpoint configured");
+  console.log(`OCR provider configured: ${getSystemSettings().ocr_provider}`);
 
   Bun.serve({
     port: PORT,

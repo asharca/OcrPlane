@@ -6,6 +6,7 @@ import {
   testAdminSettings,
   updateAdminSettings,
 } from "@/api";
+import { OcrSourceLinks } from "@/components/OcrSourceLinks";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
@@ -20,8 +21,17 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { useI18n } from "@/contexts/I18nContext";
 import { cn } from "@/lib/utils";
-import { type AdminSettings, BACKENDS, LANGS, PARSE_METHODS } from "@/settings";
+import {
+  type AdminSettings,
+  BACKENDS,
+  LANGS,
+  localizedOptionLabel,
+  OCR_PROVIDERS,
+  type OcrProvider,
+  PARSE_METHODS,
+} from "@/settings";
 
 interface SettingRowProps {
   id: string;
@@ -44,40 +54,55 @@ function SettingRow({ id, label, description, children }: SettingRowProps) {
   );
 }
 
-function validate(settings: AdminSettings): string {
-  for (const [value, label] of [
-    [settings.mineru_url, "MineRU URL"],
-    [settings.server_url, "Model server URL"],
+function validate(settings: AdminSettings, t: ReturnType<typeof useI18n>["t"]): string {
+  for (const [providerName, providerUrl, required] of [
+    ["MineRU", settings.mineru_url, true],
+    ["Unlimited-OCR", settings.unlimited_ocr_url, true],
+    ["Model server", settings.server_url, false],
   ] as const) {
-    if (!value) continue;
+    if (!providerUrl) {
+      if (required) return t("settings.urlRequired", { provider: providerName });
+      continue;
+    }
+
     try {
-      const url = new URL(value);
+      const url = new URL(providerUrl);
       if (url.protocol !== "http:" && url.protocol !== "https:") {
-        return `${label} must use HTTP or HTTPS.`;
+        return t("settings.urlProtocol", { provider: providerName });
       }
-      if (url.username || url.password) return `${label} must not contain credentials.`;
+      if (url.username || url.password) {
+        return t("settings.urlCredentials", { provider: providerName });
+      }
     } catch {
-      return `${label} is not valid.`;
+      return t("settings.urlInvalid", { provider: providerName });
     }
   }
+
+  if (settings.ocr_provider === "unlimited-ocr-vllm" && !settings.unlimited_ocr_model) {
+    return t("settings.modelRequired");
+  }
+
   if (!Number.isInteger(settings.max_upload_mb) || settings.max_upload_mb < 1) {
-    return "Maximum upload size must be a positive whole number.";
+    return t("settings.uploadPositive");
   }
   if (!Number.isInteger(settings.max_keys_per_user) || settings.max_keys_per_user < 1) {
-    return "Key limit must be a positive whole number.";
+    return t("settings.keyLimitPositive");
   }
   return "";
 }
 
 export function SettingsPanel() {
+  const { locale, t } = useI18n();
   const [saved, setSaved] = useState<AdminSettings | null>(null);
   const [draft, setDraft] = useState<AdminSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [testing, setTesting] = useState(false);
+  const [testingProvider, setTestingProvider] = useState<OcrProvider | null>(null);
   const [error, setError] = useState("");
   const [savedNotice, setSavedNotice] = useState(false);
-  const [testResult, setTestResult] = useState<AdminSettingsTestResult | null>(null);
+  const [testResults, setTestResults] = useState<
+    Partial<Record<OcrProvider, AdminSettingsTestResult>>
+  >({});
 
   const loadSettings = useCallback(async () => {
     setLoading(true);
@@ -87,7 +112,7 @@ export function SettingsPanel() {
       setSaved(next);
       setDraft(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load system configuration");
+      setError(err instanceof Error ? err.message : "");
     } finally {
       setLoading(false);
     }
@@ -111,7 +136,7 @@ export function SettingsPanel() {
   const setField = <K extends keyof AdminSettings>(key: K, value: AdminSettings[K]) => {
     setDraft((current) => (current ? { ...current, [key]: value } : current));
     setError("");
-    setTestResult(null);
+    setTestResults({});
   };
 
   const handleSave = async (event: FormEvent) => {
@@ -121,8 +146,10 @@ export function SettingsPanel() {
       ...draft,
       mineru_url: draft.mineru_url.trim(),
       server_url: draft.backend.endsWith("-http-client") ? draft.server_url?.trim() || null : null,
+      unlimited_ocr_url: draft.unlimited_ocr_url.trim(),
+      unlimited_ocr_model: draft.unlimited_ocr_model.trim(),
     };
-    const validationError = validate(normalized);
+    const validationError = validate(normalized, t);
     if (validationError) {
       setError(validationError);
       return;
@@ -135,29 +162,38 @@ export function SettingsPanel() {
       setDraft(next);
       setSavedNotice(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save system configuration");
+      setError(err instanceof Error ? err.message : t("settings.saveFailed"));
     } finally {
       setSaving(false);
     }
   };
 
-  const handleTest = async () => {
-    setTesting(true);
+  const handleTest = async (provider: OcrProvider) => {
+    setTestingProvider(provider);
     setError("");
-    setTestResult(null);
+    setTestResults((current) => {
+      const next = { ...current };
+      delete next[provider];
+      return next;
+    });
     try {
-      setTestResult(await testAdminSettings());
+      const result = await testAdminSettings(provider);
+      setTestResults((current) => ({ ...current, [provider]: result }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Connection test failed");
+      setError(err instanceof Error ? err.message : t("settings.testFailed"));
     } finally {
-      setTesting(false);
+      setTestingProvider(null);
     }
   };
 
   if (loading) return <LoadingSkeleton rows={9} />;
   if (!draft || !saved) {
     return (
-      <ErrorState title="Configuration unavailable" description={error} retry={loadSettings} />
+      <ErrorState
+        title={t("settings.unavailable")}
+        description={error || t("settings.loadFailed")}
+        retry={loadSettings}
+      />
     );
   }
 
@@ -165,22 +201,22 @@ export function SettingsPanel() {
   const supportsImageAnalysis = draft.backend !== "pipeline";
 
   return (
-    <form onSubmit={handleSave} className="space-y-8">
+    <form onSubmit={handleSave} className="space-y-8" noValidate>
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h2 className="font-medium">System configuration</h2>
-          <p className="text-sm text-muted-foreground">Changes apply to all web and API tasks.</p>
+          <h2 className="font-medium">{t("settings.title")}</h2>
+          <p className="text-sm text-muted-foreground">{t("settings.description")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-muted-foreground" aria-live="polite">
             {savedNotice ? (
               <span className="inline-flex items-center gap-1 text-foreground">
-                <Check className="size-3.5" /> Saved
+                <Check className="size-3.5" /> {t("settings.saved")}
               </span>
             ) : dirty ? (
-              "Unsaved changes"
+              t("settings.unsaved")
             ) : (
-              "No pending changes"
+              t("settings.noPending")
             )}
           </span>
           <Button
@@ -189,16 +225,16 @@ export function SettingsPanel() {
             onClick={() => {
               setDraft(saved);
               setError("");
-              setTestResult(null);
+              setTestResults({});
             }}
             disabled={!dirty || saving}
           >
             <RotateCcw />
-            Discard
+            {t("settings.discard")}
           </Button>
           <Button type="submit" loading={saving} disabled={!dirty}>
             {!saving && <Save />}
-            Save changes
+            {t("settings.saveChanges")}
           </Button>
         </div>
       </div>
@@ -215,13 +251,52 @@ export function SettingsPanel() {
             id="service-settings-heading"
             className="text-xs font-semibold uppercase text-muted-foreground"
           >
-            Service
+            {t("settings.service")}
           </h3>
         </div>
         <SettingRow
+          id="ocr-provider"
+          label={t("settings.provider")}
+          description={t("settings.providerDescription")}
+        >
+          <Select
+            value={draft.ocr_provider}
+            onValueChange={(value) => value && setField("ocr_provider", value)}
+          >
+            <SelectTrigger
+              id="ocr-provider"
+              aria-labelledby="ocr-provider-label"
+              className="w-full"
+            >
+              <SelectValue>
+                {localizedOptionLabel(
+                  OCR_PROVIDERS.find((option) => option.value === draft.ocr_provider) ||
+                    OCR_PROVIDERS[0],
+                  locale,
+                )}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {OCR_PROVIDERS.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {localizedOptionLabel(option, locale)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <OcrSourceLinks
+            providerId={draft.ocr_provider}
+            model={
+              draft.ocr_provider === "unlimited-ocr-vllm"
+                ? draft.unlimited_ocr_model
+                : draft.backend
+            }
+          />
+        </SettingRow>
+        <SettingRow
           id="mineru-url"
-          label="MineRU endpoint"
-          description="Base URL used by the server for recognition requests."
+          label={t("settings.mineRuEndpoint")}
+          description={t("settings.mineRuEndpointDescription")}
         >
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input
@@ -235,24 +310,86 @@ export function SettingsPanel() {
             <Button
               type="button"
               variant="outline"
-              onClick={() => void handleTest()}
-              loading={testing}
+              onClick={() => void handleTest("mineru")}
+              loading={testingProvider === "mineru"}
               disabled={dirty}
             >
-              {!testing && <FlaskConical />}
-              Test
+              {testingProvider !== "mineru" && <FlaskConical />}
+              {t("settings.test")}
             </Button>
           </div>
-          {dirty && <p className="mt-1 text-xs text-muted-foreground">Save before testing.</p>}
-          {testResult && (
+          {dirty && (
+            <p className="mt-1 text-xs text-muted-foreground">{t("settings.saveBeforeTest")}</p>
+          )}
+          {testResults.mineru && (
             <p
-              className={cn("mt-2 text-xs", testResult.ok ? "text-foreground" : "text-destructive")}
+              className={cn(
+                "mt-2 text-xs",
+                testResults.mineru.ok ? "text-foreground" : "text-destructive",
+              )}
               role="status"
             >
-              {testResult.message || (testResult.ok ? "Connection succeeded" : "Connection failed")}
-              {` · HTTP ${testResult.status} · ${testResult.latency_ms} ms`}
+              {testResults.mineru.ok
+                ? t("settings.connectionSucceeded")
+                : t("settings.connectionFailed")}
+              {` · HTTP ${testResults.mineru.status} · ${testResults.mineru.latency_ms} ms`}
             </p>
           )}
+        </SettingRow>
+        <SettingRow
+          id="unlimited-ocr-url"
+          label={t("settings.unlimitedEndpoint")}
+          description={t("settings.unlimitedEndpointDescription")}
+        >
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Input
+              id="unlimited-ocr-url"
+              type="url"
+              value={draft.unlimited_ocr_url}
+              onChange={(event) => setField("unlimited_ocr_url", event.target.value)}
+              placeholder="http://127.0.0.1:8000/v1"
+              className="flex-1"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void handleTest("unlimited-ocr-vllm")}
+              loading={testingProvider === "unlimited-ocr-vllm"}
+              disabled={dirty}
+            >
+              {testingProvider !== "unlimited-ocr-vllm" && <FlaskConical />}
+              {t("settings.test")}
+            </Button>
+          </div>
+          {dirty && (
+            <p className="mt-1 text-xs text-muted-foreground">{t("settings.saveBeforeTest")}</p>
+          )}
+          {testResults["unlimited-ocr-vllm"] && (
+            <p
+              className={cn(
+                "mt-2 text-xs",
+                testResults["unlimited-ocr-vllm"].ok ? "text-foreground" : "text-destructive",
+              )}
+              role="status"
+            >
+              {testResults["unlimited-ocr-vllm"].ok
+                ? t("settings.connectionSucceeded")
+                : t("settings.connectionFailed")}
+              {` · HTTP ${testResults["unlimited-ocr-vllm"].status} · ${testResults["unlimited-ocr-vllm"].latency_ms} ms`}
+            </p>
+          )}
+        </SettingRow>
+        <SettingRow
+          id="unlimited-ocr-model"
+          label={t("settings.unlimitedModel")}
+          description={t("settings.unlimitedModelDescription")}
+        >
+          <Input
+            id="unlimited-ocr-model"
+            value={draft.unlimited_ocr_model}
+            onChange={(event) => setField("unlimited_ocr_model", event.target.value)}
+            placeholder="baidu/Unlimited-OCR"
+          />
         </SettingRow>
       </section>
 
@@ -262,25 +399,30 @@ export function SettingsPanel() {
             id="recognition-settings-heading"
             className="text-xs font-semibold uppercase text-muted-foreground"
           >
-            Recognition defaults
+            {t("settings.recognitionDefaults")}
           </h3>
         </div>
         <SettingRow
           id="backend"
-          label="Backend"
-          description="Recognition engine used for new tasks."
+          label={t("settings.backend")}
+          description={t("settings.backendDescription")}
         >
           <Select
             value={draft.backend}
             onValueChange={(value) => value && setField("backend", value)}
           >
             <SelectTrigger id="backend" aria-labelledby="backend-label" className="w-full">
-              <SelectValue />
+              <SelectValue>
+                {localizedOptionLabel(
+                  BACKENDS.find((option) => option.value === draft.backend) || BACKENDS[0],
+                  locale,
+                )}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {BACKENDS.map((option) => (
                 <SelectItem key={option.value} value={option.value}>
-                  {option.label}
+                  {localizedOptionLabel(option, locale)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -289,8 +431,12 @@ export function SettingsPanel() {
         {usesHttpClient && (
           <SettingRow
             id="server-url"
-            label="Model server endpoint"
-            description="Optional OpenAI-compatible endpoint for the selected HTTP client backend. When empty, MineRU uses its own model-server environment configuration."
+            label={locale === "zh-CN" ? "模型服务地址" : "Model server endpoint"}
+            description={
+              locale === "zh-CN"
+                ? "所选 HTTP client 后端的可选 OpenAI 兼容地址。留空时 MineRU 使用自身的模型服务环境配置。"
+                : "Optional OpenAI-compatible endpoint for the selected HTTP client backend. When empty, MineRU uses its own model-server environment configuration."
+            }
           >
             <Input
               id="server-url"
@@ -303,17 +449,22 @@ export function SettingsPanel() {
         )}
         <SettingRow
           id="language"
-          label="Language"
-          description="Primary language for document recognition."
+          label={t("settings.language")}
+          description={t("settings.languageDescription")}
         >
           <Select value={draft.lang} onValueChange={(value) => value && setField("lang", value)}>
             <SelectTrigger id="language" aria-labelledby="language-label" className="w-full">
-              <SelectValue />
+              <SelectValue>
+                {localizedOptionLabel(
+                  LANGS.find((option) => option.value === draft.lang) || LANGS[0],
+                  locale,
+                )}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {LANGS.map((option) => (
                 <SelectItem key={option.value} value={option.value}>
-                  {option.label}
+                  {localizedOptionLabel(option, locale)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -321,8 +472,8 @@ export function SettingsPanel() {
         </SettingRow>
         <SettingRow
           id="parse-method"
-          label="Parse method"
-          description="Content extraction strategy."
+          label={t("settings.parseMethod")}
+          description={t("settings.parseMethodDescription")}
         >
           <Select
             value={draft.parse_method}
@@ -333,12 +484,18 @@ export function SettingsPanel() {
               aria-labelledby="parse-method-label"
               className="w-full"
             >
-              <SelectValue />
+              <SelectValue>
+                {localizedOptionLabel(
+                  PARSE_METHODS.find((option) => option.value === draft.parse_method) ||
+                    PARSE_METHODS[0],
+                  locale,
+                )}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {PARSE_METHODS.map((option) => (
                 <SelectItem key={option.value} value={option.value}>
-                  {option.label}
+                  {localizedOptionLabel(option, locale)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -346,8 +503,8 @@ export function SettingsPanel() {
         </SettingRow>
         <SettingRow
           id="formula"
-          label="Formula recognition"
-          description="Detect mathematical formulas in documents."
+          label={t("settings.formula")}
+          description={t("settings.formulaDescription")}
         >
           <div className="flex items-center justify-between gap-4 md:justify-start">
             <Switch
@@ -355,13 +512,15 @@ export function SettingsPanel() {
               checked={draft.formula_enable}
               onCheckedChange={(checked) => setField("formula_enable", checked)}
             />
-            <span className="text-sm">{draft.formula_enable ? "Enabled" : "Disabled"}</span>
+            <span className="text-sm">
+              {draft.formula_enable ? t("common.enabled") : t("common.disabled")}
+            </span>
           </div>
         </SettingRow>
         <SettingRow
           id="table"
-          label="Table recognition"
-          description="Detect and reconstruct table structures."
+          label={t("settings.table")}
+          description={t("settings.tableDescription")}
         >
           <div className="flex items-center justify-between gap-4 md:justify-start">
             <Switch
@@ -369,13 +528,19 @@ export function SettingsPanel() {
               checked={draft.table_enable}
               onCheckedChange={(checked) => setField("table_enable", checked)}
             />
-            <span className="text-sm">{draft.table_enable ? "Enabled" : "Disabled"}</span>
+            <span className="text-sm">
+              {draft.table_enable ? t("common.enabled") : t("common.disabled")}
+            </span>
           </div>
         </SettingRow>
         <SettingRow
           id="image-analysis"
-          label="Image and chart analysis"
-          description="Analyze visual regions with VLM or hybrid backends. Pipeline does not consume this setting."
+          label={locale === "zh-CN" ? "图片和图表分析" : "Image and chart analysis"}
+          description={
+            locale === "zh-CN"
+              ? "使用 VLM 或 Hybrid 后端分析视觉区域；Pipeline 不使用此设置。"
+              : "Analyze visual regions with VLM or hybrid backends. Pipeline does not consume this setting."
+          }
         >
           <div className="flex items-center justify-between gap-4 md:justify-start">
             <Switch
@@ -387,12 +552,15 @@ export function SettingsPanel() {
             <span className="text-sm">
               {supportsImageAnalysis
                 ? draft.image_analysis
-                  ? "Enabled"
-                  : "Disabled"
-                : "Not available for Pipeline"}
+                  ? t("common.enabled")
+                  : t("common.disabled")
+                : locale === "zh-CN"
+                  ? "Pipeline 不支持"
+                  : "Not available for Pipeline"}
             </span>
           </div>
         </SettingRow>
+        <p className="py-4 text-sm text-muted-foreground">{t("settings.unlimitedHint")}</p>
       </section>
 
       <section aria-labelledby="policy-settings-heading">
@@ -401,13 +569,13 @@ export function SettingsPanel() {
             id="policy-settings-heading"
             className="text-xs font-semibold uppercase text-muted-foreground"
           >
-            Access policy
+            {t("settings.accessPolicy")}
           </h3>
         </div>
         <SettingRow
           id="max-upload"
-          label="Maximum upload"
-          description="Largest accepted document, in megabytes."
+          label={t("settings.maxUpload")}
+          description={t("settings.maxUploadDescription")}
         >
           <div className="relative">
             <Input
@@ -426,8 +594,8 @@ export function SettingsPanel() {
         </SettingRow>
         <SettingRow
           id="max-keys"
-          label="Keys per user"
-          description="Maximum number of active credentials per account."
+          label={t("settings.keysPerUser")}
+          description={t("settings.keysPerUserDescription")}
         >
           <Input
             id="max-keys"
@@ -440,8 +608,8 @@ export function SettingsPanel() {
         </SettingRow>
         <SettingRow
           id="registration"
-          label="Public registration"
-          description="Allow new users to create an account."
+          label={t("settings.registration")}
+          description={t("settings.registrationDescription")}
         >
           <div className="flex items-center justify-between gap-4 md:justify-start">
             <Switch
@@ -449,7 +617,9 @@ export function SettingsPanel() {
               checked={draft.registration_enabled}
               onCheckedChange={(checked) => setField("registration_enabled", checked)}
             />
-            <span className="text-sm">{draft.registration_enabled ? "Open" : "Closed"}</span>
+            <span className="text-sm">
+              {draft.registration_enabled ? t("settings.open") : t("settings.closed")}
+            </span>
           </div>
         </SettingRow>
       </section>

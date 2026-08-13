@@ -62,6 +62,7 @@ describe("Public OpenAPI contract", () => {
     for (const [path, method] of [
       ["/api/parse", "post"],
       ["/api/parse/sync", "post"],
+      ["/api/ocr-options", "get"],
       ["/tasks/{id}", "get"],
     ] as const) {
       const security = operation(path, method).security ?? rootSecurity;
@@ -69,7 +70,7 @@ describe("Public OpenAPI contract", () => {
     }
   });
 
-  it("does not let OCR requests override global parser settings", () => {
+  it("allows provider/model selection without exposing endpoint overrides", () => {
     const forbidden = [
       "backend",
       "lang",
@@ -80,14 +81,35 @@ describe("Public OpenAPI contract", () => {
       "image_analysis",
       "server_url",
       "mineru_url",
+      "unlimited_ocr_url",
+      "unlimited_ocr_model",
+      "endpoint",
+      "api_key",
     ];
 
     for (const path of ["/upload", "/api/parse", "/api/parse/sync"]) {
       const properties = requestProperties(path, "multipart/form-data");
+      expect(properties).toHaveProperty("ocr_provider");
+      expect(properties).toHaveProperty("ocr_model");
       for (const field of forbidden) expect(properties).not.toHaveProperty(field);
     }
 
     const reprocessProperties = requestProperties("/tasks/{id}/reprocess", "application/json");
+    expect(reprocessProperties).toHaveProperty("ocr_provider");
+    expect(reprocessProperties).toHaveProperty("ocr_model");
     for (const field of forbidden) expect(reprocessProperties).not.toHaveProperty(field);
+  });
+
+  it("publishes only non-sensitive OCR options", () => {
+    const response = asObject(operation("/api/ocr-options", "get").responses);
+    const ok = asObject(response["200"]);
+    const content = asObject(ok.content);
+    const schema = resolveSchema(asObject(content["application/json"]).schema);
+    const serialized = JSON.stringify(schema);
+    expect(serialized).toContain("default_provider");
+    expect(serialized).toContain("allow_custom_model");
+    expect(serialized).not.toContain("mineru_url");
+    expect(serialized).not.toContain("unlimited_ocr_url");
+    expect(serialized).not.toContain("api_key");
   });
 });

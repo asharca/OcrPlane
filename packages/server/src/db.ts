@@ -27,7 +27,11 @@ db.exec(`
     completed_at TEXT,
     file_size INTEGER NOT NULL DEFAULT 0,
     user_id TEXT,
-    api_key_id TEXT
+    api_key_id TEXT,
+    ocr_provider TEXT NOT NULL DEFAULT 'mineru',
+    ocr_model TEXT,
+    start_page_id INTEGER,
+    end_page_id INTEGER
   );
   CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_tasks_source ON tasks(source);
@@ -152,6 +156,29 @@ runMigration(
 );
 runMigration("add_api_key_id", "ALTER TABLE tasks ADD COLUMN api_key_id TEXT");
 runMigration(
+  "add_ocr_provider",
+  "ALTER TABLE tasks ADD COLUMN ocr_provider TEXT NOT NULL DEFAULT 'mineru'",
+);
+runMigration("add_ocr_model", "ALTER TABLE tasks ADD COLUMN ocr_model TEXT");
+runMigration("add_config_fingerprint", "ALTER TABLE tasks ADD COLUMN config_fingerprint TEXT");
+runMigration("add_start_page_id", "ALTER TABLE tasks ADD COLUMN start_page_id INTEGER");
+runMigration("add_end_page_id", "ALTER TABLE tasks ADD COLUMN end_page_id INTEGER");
+runMigration(
+  "backfill_ocr_model",
+  "UPDATE tasks SET ocr_model = backend WHERE ocr_model IS NULL OR ocr_model = ''",
+);
+// Keep the backfill self-healing if an installation temporarily rolls back to
+// a pre-provider build and creates more legacy MineRU rows before upgrading
+// again. The named migration itself has already been recorded in that case.
+db.exec(
+  "UPDATE tasks SET ocr_model = backend WHERE ocr_provider = 'mineru' AND (ocr_model IS NULL OR ocr_model = '')",
+);
+runMigration(
+  "idx_user_hash_fingerprint",
+  `CREATE INDEX IF NOT EXISTS idx_tasks_user_hash_fingerprint
+   ON tasks(user_id, file_hash, config_fingerprint, created_at DESC)`,
+);
+runMigration(
   "idx_api_key_created",
   "CREATE INDEX IF NOT EXISTS idx_tasks_api_key_created ON tasks(api_key_id, created_at DESC)",
 );
@@ -204,6 +231,11 @@ export interface OcrTask {
   file_hash: string | null;
   user_id: string | null;
   api_key_id: string | null;
+  ocr_provider: string;
+  ocr_model: string | null;
+  config_fingerprint: string | null;
+  start_page_id: number | null;
+  end_page_id: number | null;
   config_version: number;
   owner_email?: string | null;
   api_key_name?: string | null;
@@ -213,20 +245,21 @@ export interface OcrTask {
 
 export const stmt = {
   insert: db.prepare(
-    `INSERT INTO tasks (id, filename, original_name, status, source, backend, lang, file_size, file_hash, user_id, api_key_id, config_version)
-     VALUES ($id, $filename, $original_name, $status, $source, $backend, $lang, $file_size, $file_hash, $user_id, $api_key_id, $config_version)`,
+    `INSERT INTO tasks (id, filename, original_name, status, source, backend, lang, file_size, file_hash, user_id, api_key_id, ocr_provider, ocr_model, config_fingerprint, start_page_id, end_page_id, config_version)
+     VALUES ($id, $filename, $original_name, $status, $source, $backend, $lang, $file_size, $file_hash, $user_id, $api_key_id, $ocr_provider, $ocr_model, $config_fingerprint, $start_page_id, $end_page_id, $config_version)`,
   ),
   insertCached: db.prepare(
-    `INSERT INTO tasks (id, filename, original_name, status, source, backend, lang, file_size, file_hash, result_md, content_list, pages, completed_at, user_id, api_key_id, config_version)
-     VALUES ($id, $filename, $original_name, 'completed', $source, $backend, $lang, $file_size, $file_hash, $result_md, $content_list, $pages, datetime('now'), $user_id, $api_key_id, $config_version)`,
+    `INSERT INTO tasks (id, filename, original_name, status, source, backend, lang, file_size, file_hash, result_md, content_list, pages, completed_at, user_id, api_key_id, ocr_provider, ocr_model, config_fingerprint, start_page_id, end_page_id, config_version)
+     VALUES ($id, $filename, $original_name, 'completed', $source, $backend, $lang, $file_size, $file_hash, $result_md, $content_list, $pages, datetime('now'), $user_id, $api_key_id, $ocr_provider, $ocr_model, $config_fingerprint, $start_page_id, $end_page_id, $config_version)`,
   ),
   findByHash: db.prepare(
     `SELECT * FROM tasks
-     WHERE user_id = ?1 AND file_hash = ?2 AND config_version = ?3 AND status = 'completed'
+     WHERE user_id = ?1 AND file_hash = ?2 AND config_fingerprint = ?3
+       AND status = 'completed'
      ORDER BY created_at DESC LIMIT 1`,
   ),
   setResult: db.prepare(
-    `UPDATE tasks SET status='completed', result_md=$result_md, content_list=$content_list, pages=$pages, completed_at=datetime('now') WHERE id=$id`,
+    `UPDATE tasks SET status='completed', result_md=$result_md, content_list=$content_list, pages=$pages, error=NULL, completed_at=datetime('now') WHERE id=$id`,
   ),
   updateContent: db.prepare(
     `UPDATE tasks SET result_md=$result_md, content_list=$content_list WHERE id=$id AND user_id = $user_id`,
@@ -241,7 +274,17 @@ export const stmt = {
   setStatus: db.prepare(`UPDATE tasks SET status=$status WHERE id=$id`),
   setConfig: db.prepare(
     `UPDATE tasks
-     SET backend=$backend, lang=$lang, config_version=$config_version
+     SET backend=$backend, lang=$lang, ocr_provider=$ocr_provider, ocr_model=$ocr_model,
+         config_fingerprint=$config_fingerprint, start_page_id=$start_page_id,
+         end_page_id=$end_page_id, config_version=$config_version
+     WHERE id=$id`,
+  ),
+  restoreCompletedAfterReprocessFailure: db.prepare(
+    `UPDATE tasks
+     SET status='completed', backend=$backend, lang=$lang, ocr_provider=$ocr_provider,
+         ocr_model=$ocr_model, config_fingerprint=$config_fingerprint,
+         start_page_id=$start_page_id, end_page_id=$end_page_id,
+         config_version=$config_version, error=$error, completed_at=$completed_at
      WHERE id=$id`,
   ),
   getById: db.prepare(

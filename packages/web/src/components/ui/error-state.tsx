@@ -1,5 +1,6 @@
 import { AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/contexts/I18nContext";
 import { cn } from "@/lib/utils";
 
 interface ErrorStateProps {
@@ -9,12 +10,8 @@ interface ErrorStateProps {
   className?: string;
 }
 
-export function ErrorState({
-  title = "Something went wrong",
-  description,
-  retry,
-  className,
-}: ErrorStateProps) {
+export function ErrorState({ title, description, retry, className }: ErrorStateProps) {
+  const { t } = useI18n();
   return (
     <div
       className={cn(
@@ -26,12 +23,12 @@ export function ErrorState({
         <AlertCircle className="h-6 w-6" />
       </div>
       <div className="space-y-1">
-        <p className="font-medium text-destructive">{title}</p>
+        <p className="font-medium text-destructive">{title || t("common.somethingWrong")}</p>
         {description && <p className="text-sm text-muted-foreground">{description}</p>}
       </div>
       {retry && (
         <Button variant="outline" size="sm" onClick={retry}>
-          Try again
+          {t("common.retry")}
         </Button>
       )}
     </div>

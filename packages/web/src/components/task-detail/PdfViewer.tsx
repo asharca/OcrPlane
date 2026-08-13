@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useI18n } from "@/contexts/I18nContext";
 import type { ContentBlock } from "../../api.ts";
 import { typeColor } from "./utils.tsx";
 
@@ -43,6 +44,7 @@ export function PdfViewer({
   rotating,
   rotatingPageNums,
 }: PdfViewerProps) {
+  const { t } = useI18n();
   const [numPages, setNumPages] = useState(0);
   const [pageSize, setPageSize] = useState<{ w: number; h: number } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -83,7 +85,7 @@ export function PdfViewer({
                 size="icon"
                 className="size-9 md:size-7"
                 disabled={currentPage <= 1}
-                aria-label="Previous PDF page"
+                aria-label={t("task.previousPdfPage")}
                 onClick={() => onPageChange(currentPage - 1)}
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -96,7 +98,7 @@ export function PdfViewer({
                 size="icon"
                 className="size-9 md:size-7"
                 disabled={currentPage >= numPages}
-                aria-label="Next PDF page"
+                aria-label={t("task.nextPdfPage")}
                 onClick={() => onPageChange(currentPage + 1)}
               >
                 <ChevronRight className="h-4 w-4" />
@@ -113,12 +115,12 @@ export function PdfViewer({
                 className="size-9 text-muted-foreground md:size-7"
                 onClick={onRotate}
                 disabled={rotating}
-                aria-label="Rotate PDF page 90 degrees"
+                aria-label={t("task.rotatePdf")}
               >
                 <RotateCw className="h-4 w-4" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Rotate 90° (preview)</TooltipContent>
+            <TooltipContent>{t("task.rotatePreview")}</TooltipContent>
           </Tooltip>
 
           {pageRotation > 0 && (
@@ -141,10 +143,10 @@ export function PdfViewer({
                   ) : (
                     <CheckCircle className="h-3.5 w-3.5" />
                   )}
-                  Re-OCR {totalRotatedPages === 1 ? "1 page" : `${totalRotatedPages} pages`}
+                  {t("task.reOcrPages", { count: totalRotatedPages })}
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>Rotate and re-recognize only the rotated pages</TooltipContent>
+              <TooltipContent>{t("task.rotatePagesHint")}</TooltipContent>
             </Tooltip>
           )}
 
@@ -156,13 +158,13 @@ export function PdfViewer({
                 href={src}
                 target="_blank"
                 rel="noreferrer"
-                aria-label="Download source PDF"
+                aria-label={t("task.downloadSourcePdf")}
                 className={`${buttonVariants({ variant: "ghost", size: "icon" })} size-9 text-muted-foreground md:size-7`}
               >
                 <Download className="h-4 w-4" />
               </a>
             </TooltipTrigger>
-            <TooltipContent>Download PDF</TooltipContent>
+            <TooltipContent>{t("task.downloadPdf")}</TooltipContent>
           </Tooltip>
         </div>
       )}
@@ -173,7 +175,7 @@ export function PdfViewer({
           onLoadSuccess={onDocumentLoadSuccess}
           loading={
             <div className="flex items-center justify-center h-full text-muted-foreground">
-              <Loader2 className="h-5 w-5 animate-spin mr-2" /> Loading PDF...
+              <Loader2 className="h-5 w-5 animate-spin mr-2" /> {t("task.loadingPdf")}
             </div>
           }
         >
@@ -195,7 +197,9 @@ export function PdfViewer({
             {rotatingPageNums?.includes(currentPage) && (
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-background/75 z-10 gap-2 rounded">
                 <Loader2 className="h-7 w-7 animate-spin text-warning" />
-                <span className="text-sm font-medium text-muted-foreground">Recognizing...</span>
+                <span className="text-sm font-medium text-muted-foreground">
+                  {t("task.recognizing")}
+                </span>
               </div>
             )}
             {pageRotation === 0 && pageBlocks.length > 0 && pageSize && (
@@ -229,7 +233,10 @@ export function PdfViewer({
                       style={{ cursor: "pointer", pointerEvents: "all" }}
                       role="button"
                       tabIndex={0}
-                      aria-label={`Region ${globalIdx + 1}: ${block.type}`}
+                      aria-label={t("task.regionLabel", {
+                        number: globalIdx + 1,
+                        type: block.type,
+                      })}
                       onMouseEnter={() => onHover(globalIdx)}
                       onMouseLeave={() => onHover(null)}
                       onFocus={() => onHover(globalIdx)}

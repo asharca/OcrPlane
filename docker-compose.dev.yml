@@ -1,17 +1,22 @@
-services:
-  # ocrplane:
-  #   build: .
-  #   ports:
-  #     - "3002:3001"
-  #   environment:
-  #     - MINERU_URL=http://10.0.10.2:8001
-  #     - DB_PATH=/app/data/ocr.db
-  #     - PORT=3001
-  #     - BETTER_AUTH_URL=http://localhost:3002
-  #   volumes:
-  #     - ocr-data:/app/data
-  #     - ocr-uploads:/app/uploads
-  #   restart: unless-stopped
+services: {}
+
+# Optional local override example:
+# services:
+#   ocrplane:
+#     build: .
+#     ports:
+#       - "3002:3001"
+#     environment:
+#       - MINERU_URL=http://10.0.10.2:8001
+#       - UNLIMITED_OCR_URL=http://127.0.0.1:8000/v1
+#       - UNLIMITED_OCR_MODEL=baidu/Unlimited-OCR
+#       - DB_PATH=/app/data/ocr.db
+#       - PORT=3001
+#       - BETTER_AUTH_URL=http://localhost:3002
+#     volumes:
+#       - ocr-data:/app/data
+#       - ocr-uploads:/app/uploads
+#     restart: unless-stopped
 
 volumes:
   ocr-data:
