@@ -2,9 +2,11 @@ import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useI18n } from "@/contexts/I18nContext";
 import { cn } from "@/lib/utils";
 
-export function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
+export function CopyButton({ text, label }: { text: string; label?: string }) {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const handleCopy = () => {
     navigator.clipboard.writeText(text).then(() => {
@@ -25,10 +27,10 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
           onClick={handleCopy}
         >
           {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-          {copied ? "Copied!" : label}
+          {copied ? t("task.copied") : label || t("common.copy")}
         </Button>
       </TooltipTrigger>
-      <TooltipContent>Copy to clipboard</TooltipContent>
+      <TooltipContent>{t("task.copyClipboard")}</TooltipContent>
     </Tooltip>
   );
 }

@@ -33,6 +33,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useI18n } from "@/contexts/I18nContext";
 import { cn } from "@/lib/utils";
 
 type StatusFilter = "all" | "active" | "revoked";
@@ -44,7 +45,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
 
-function formatDate(value: string | null, fallback = "Never"): string {
+function formatDate(value: string | null, fallback: string): string {
   return value ? dayjs(value).format("YYYY-MM-DD HH:mm") : fallback;
 }
 
@@ -62,12 +63,16 @@ function historyUrl(key: AdminApiKey): string {
 }
 
 function KeyStatus({ revokedAt }: { revokedAt: string | null }) {
+  const { t } = useI18n();
   return (
-    <Badge variant={revokedAt ? "secondary" : "outline"}>{revokedAt ? "Revoked" : "Active"}</Badge>
+    <Badge variant={revokedAt ? "secondary" : "outline"}>
+      {revokedAt ? t("common.revoked") : t("common.active")}
+    </Badge>
   );
 }
 
 export function AdminKeysPanel() {
+  const { t } = useI18n();
   const [keys, setKeys] = useState<AdminApiKey[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -86,11 +91,11 @@ export function AdminKeysPanel() {
       setKeys(result.keys);
       setTotal(result.total);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load API keys");
+      setError(err instanceof Error ? err.message : t("keys.loadFailed"));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void loadKeys();
@@ -130,7 +135,7 @@ export function AdminKeysPanel() {
       setRevokeTarget(null);
       await loadKeys();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to revoke API key");
+      setError(err instanceof Error ? err.message : t("keys.revokeFailed"));
     } finally {
       setRevoking(false);
     }
@@ -138,16 +143,16 @@ export function AdminKeysPanel() {
 
   if (loading) return <LoadingSkeleton rows={7} />;
   if (error && keys.length === 0) {
-    return <ErrorState title="API keys unavailable" description={error} retry={loadKeys} />;
+    return <ErrorState title={t("adminKeys.unavailable")} description={error} retry={loadKeys} />;
   }
 
   return (
     <div className="space-y-5">
       <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
         <div>
-          <h2 className="font-medium">API keys</h2>
+          <h2 className="font-medium">{t("nav.apiKeys")}</h2>
           <p className="text-sm text-muted-foreground">
-            {total.toLocaleString()} credentials across all accounts
+            {t("adminKeys.credentials", { count: total.toLocaleString() })}
           </p>
         </div>
         <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-[minmax(14rem,1fr)_minmax(12rem,16rem)_auto_auto]">
@@ -155,25 +160,25 @@ export function AdminKeysPanel() {
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               type="search"
-              aria-label="Search API keys"
-              placeholder="Search key or owner"
+              aria-label={t("adminKeys.searchAria")}
+              placeholder={t("adminKeys.searchPlaceholder")}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               className="h-9 pl-9"
             />
           </div>
           <Select value={ownerId} onValueChange={(value) => setOwnerId(value ?? "all")}>
-            <SelectTrigger className="h-9 w-full" aria-label="Filter by owner">
+            <SelectTrigger className="h-9 w-full" aria-label={t("adminKeys.filterOwner")}>
               <SelectValue>
                 {ownerId === "all"
-                  ? "All owners"
+                  ? t("adminKeys.allOwners")
                   : owners.find((owner) => owner.id === ownerId)?.name ||
                     owners.find((owner) => owner.id === ownerId)?.email ||
-                    "Selected owner"}
+                    t("history.selectedUser")}
               </SelectValue>
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All owners</SelectItem>
+              <SelectItem value="all">{t("adminKeys.allOwners")}</SelectItem>
               {owners.map((owner) => (
                 <SelectItem key={owner.id} value={owner.id}>
                   {owner.name || owner.email}
@@ -182,7 +187,7 @@ export function AdminKeysPanel() {
             </SelectContent>
           </Select>
           <fieldset className="flex gap-1">
-            <legend className="sr-only">Filter keys by status</legend>
+            <legend className="sr-only">{t("adminKeys.filterStatus")}</legend>
             {(["all", "active", "revoked"] as const).map((value) => (
               <Button
                 key={value}
@@ -192,7 +197,11 @@ export function AdminKeysPanel() {
                 aria-pressed={status === value}
                 onClick={() => setStatus(value)}
               >
-                {value}
+                {value === "all"
+                  ? t("adminKeys.allStatuses")
+                  : value === "active"
+                    ? t("common.active")
+                    : t("common.revoked")}
               </Button>
             ))}
           </fieldset>
@@ -200,7 +209,7 @@ export function AdminKeysPanel() {
             variant="outline"
             size="icon"
             className="size-9"
-            aria-label="Refresh API keys"
+            aria-label={t("adminKeys.refresh")}
             onClick={() => void loadKeys()}
           >
             <RefreshCw />
@@ -217,11 +226,13 @@ export function AdminKeysPanel() {
       {filtered.length === 0 ? (
         <EmptyState
           icon={KeyRound}
-          title={query || ownerId !== "all" || status !== "all" ? "No matching keys" : "No keys"}
-          description={
+          title={
             query || ownerId !== "all" || status !== "all"
-              ? "Adjust the current filters."
-              : undefined
+              ? t("adminKeys.noMatches")
+              : t("adminKeys.noKeys")
+          }
+          description={
+            query || ownerId !== "all" || status !== "all" ? t("history.adjustFilters") : undefined
           }
         />
       ) : (
@@ -230,13 +241,13 @@ export function AdminKeysPanel() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Credential</TableHead>
-                  <TableHead>Owner</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Requests</TableHead>
-                  <TableHead className="text-right">Failed</TableHead>
-                  <TableHead>Storage</TableHead>
-                  <TableHead>Last used</TableHead>
+                  <TableHead>{t("keys.credential")}</TableHead>
+                  <TableHead>{t("adminKeys.owner")}</TableHead>
+                  <TableHead>{t("common.status")}</TableHead>
+                  <TableHead className="text-right">{t("keys.requests")}</TableHead>
+                  <TableHead className="text-right">{t("common.failed")}</TableHead>
+                  <TableHead>{t("adminKeys.storage")}</TableHead>
+                  <TableHead>{t("keys.lastUsed")}</TableHead>
                   <TableHead className="w-24" />
                 </TableRow>
               </TableHeader>
@@ -244,11 +255,15 @@ export function AdminKeysPanel() {
                 {filtered.map((key) => (
                   <TableRow key={key.id}>
                     <TableCell className="max-w-64">
-                      <p className="truncate text-sm font-medium">{key.name || "Unnamed key"}</p>
+                      <p className="truncate text-sm font-medium">
+                        {key.name || t("common.unnamedKey")}
+                      </p>
                       <code className="text-xs text-muted-foreground">{key.key_prefix}</code>
                     </TableCell>
                     <TableCell className="max-w-64">
-                      <p className="truncate text-sm">{key.owner_name || "Unnamed user"}</p>
+                      <p className="truncate text-sm">
+                        {key.owner_name || t("common.unnamedUser")}
+                      </p>
                       <p className="truncate text-xs text-muted-foreground">{key.owner_email}</p>
                     </TableCell>
                     <TableCell>
@@ -260,13 +275,13 @@ export function AdminKeysPanel() {
                       {formatBytes(key.storage_bytes)}
                     </TableCell>
                     <TableCell className="text-muted-foreground">
-                      {formatDate(key.last_used_at)}
+                      {formatDate(key.last_used_at, t("common.never"))}
                     </TableCell>
                     <TableCell>
                       <div className="flex justify-end gap-1">
                         <Link
                           to={historyUrl(key)}
-                          aria-label={`View tasks for ${keyLabel(key)}`}
+                          aria-label={t("users.viewTasksFor", { email: keyLabel(key) })}
                           className={cn(
                             buttonVariants({ variant: "ghost", size: "icon" }),
                             "size-8",
@@ -279,7 +294,7 @@ export function AdminKeysPanel() {
                             variant="ghost"
                             size="icon"
                             className="size-8 text-muted-foreground hover:text-destructive"
-                            aria-label={`Revoke ${keyLabel(key)}`}
+                            aria-label={t("keys.revokeNamed", { name: keyLabel(key) })}
                             onClick={() => setRevokeTarget(key)}
                           >
                             <Trash2 />
@@ -298,7 +313,9 @@ export function AdminKeysPanel() {
               <article key={key.id} className="space-y-3 p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium">{key.name || "Unnamed key"}</p>
+                    <p className="truncate text-sm font-medium">
+                      {key.name || t("common.unnamedKey")}
+                    </p>
                     <code className="text-xs text-muted-foreground">{key.key_prefix}</code>
                   </div>
                   <KeyStatus revokedAt={key.revoked_at} />
@@ -311,36 +328,38 @@ export function AdminKeysPanel() {
                 </div>
                 <div className="grid grid-cols-3 gap-3 border-y py-3 text-sm">
                   <div>
-                    <p className="text-xs text-muted-foreground">Requests</p>
+                    <p className="text-xs text-muted-foreground">{t("keys.requests")}</p>
                     <p className="font-medium tabular-nums">{key.task_count}</p>
                   </div>
                   <div>
-                    <p className="text-xs text-muted-foreground">Failed</p>
+                    <p className="text-xs text-muted-foreground">{t("common.failed")}</p>
                     <p className="font-medium tabular-nums">{key.failed_tasks}</p>
                   </div>
                   <div>
-                    <p className="text-xs text-muted-foreground">Storage</p>
+                    <p className="text-xs text-muted-foreground">{t("adminKeys.storage")}</p>
                     <p className="font-medium tabular-nums">{formatBytes(key.storage_bytes)}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <HardDrive className="size-3.5 text-muted-foreground" />
                   <span className="text-xs text-muted-foreground">
-                    Last used {formatDate(key.last_used_at).toLowerCase()}
+                    {t("adminKeys.lastUsedAt", {
+                      date: formatDate(key.last_used_at, t("common.never")),
+                    })}
                   </span>
                   <div className="flex-1" />
                   <Link
                     to={historyUrl(key)}
                     className={buttonVariants({ variant: "outline", size: "sm" })}
                   >
-                    View tasks
+                    {t("users.viewTasks")}
                   </Link>
                   {!key.revoked_at && (
                     <Button
                       variant="ghost"
                       size="icon"
                       className="size-9 text-muted-foreground hover:text-destructive"
-                      aria-label={`Revoke ${keyLabel(key)}`}
+                      aria-label={t("keys.revokeNamed", { name: keyLabel(key) })}
                       onClick={() => setRevokeTarget(key)}
                     >
                       <Trash2 />
@@ -356,18 +375,19 @@ export function AdminKeysPanel() {
       <Dialog open={Boolean(revokeTarget)} onOpenChange={(open) => !open && setRevokeTarget(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Revoke API key</DialogTitle>
+            <DialogTitle>{t("keys.revokeTitle")}</DialogTitle>
             <DialogDescription>
-              Requests using {revokeTarget ? keyLabel(revokeTarget) : "this key"} will stop working
-              immediately. Existing task history will remain available.
+              {t("adminKeys.revokeDescription", {
+                name: revokeTarget ? keyLabel(revokeTarget) : t("adminKeys.thisKey"),
+              })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setRevokeTarget(null)} disabled={revoking}>
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button variant="destructive" onClick={() => void handleRevoke()} loading={revoking}>
-              Revoke key
+              {t("keys.revoke")}
             </Button>
           </DialogFooter>
         </DialogContent>

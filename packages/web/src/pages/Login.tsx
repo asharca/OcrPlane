@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/AuthContext";
+import { useI18n } from "@/contexts/I18nContext";
 import { useFormSubmit } from "@/hooks/use-form-submit";
 
 interface LoginLocationState {
@@ -13,6 +14,7 @@ interface LoginLocationState {
 }
 
 export default function LoginPage() {
+  const { t } = useI18n();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const { login } = useAuth();
@@ -28,19 +30,19 @@ export default function LoginPage() {
 
   return (
     <AuthLayout
-      title="Sign in"
-      description="Upload documents, review your OCR history, and manage API credentials."
+      title={t("auth.signIn")}
+      description={t("auth.signInDescription")}
       footer={
         <>
-          Need an account?{" "}
+          {t("auth.needAccount")}{" "}
           <Link to="/register" className="font-medium text-foreground underline underline-offset-4">
-            Create one
+            {t("auth.createOne")}
           </Link>
         </>
       }
     >
       <form onSubmit={onSubmit} className="space-y-4">
-        <FormField label="Email" htmlFor="email">
+        <FormField label={t("auth.email")} htmlFor="email">
           <Input
             id="email"
             type="email"
@@ -51,12 +53,12 @@ export default function LoginPage() {
             required
           />
         </FormField>
-        <FormField label="Password" htmlFor="password">
+        <FormField label={t("auth.password")} htmlFor="password">
           <Input
             id="password"
             type="password"
             autoComplete="current-password"
-            placeholder="Enter your password"
+            placeholder={t("auth.enterPassword")}
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             required
@@ -70,7 +72,7 @@ export default function LoginPage() {
         )}
         <Button type="submit" className="h-9 w-full" loading={loading}>
           {!loading && <LogIn />}
-          Sign in
+          {t("auth.signIn")}
         </Button>
       </form>
     </AuthLayout>

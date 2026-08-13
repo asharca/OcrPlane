@@ -49,6 +49,11 @@ describe("regular user web workspace", () => {
     expect(screen.getAllByRole("link", { name: "History" }).length).toBeGreaterThan(0);
     expect(screen.getAllByRole("link", { name: /API keys|Keys/ }).length).toBeGreaterThan(0);
     expect(screen.queryByRole("link", { name: "Operations" })).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", {
+        name: "OcrPlane GitHub repository (opens in a new tab)",
+      }),
+    ).toHaveAttribute("href", "https://github.com/asharca/OcrPlane.git");
   });
 
   it.each([

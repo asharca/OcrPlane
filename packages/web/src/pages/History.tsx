@@ -1,4 +1,3 @@
-import dayjs from "dayjs";
 import { AlertCircle, ChevronLeft, ChevronRight, Inbox, Search, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -37,22 +36,23 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useAuth } from "@/contexts/AuthContext";
+import { type MessageKey, useI18n } from "@/contexts/I18nContext";
 import { cn } from "@/lib/utils";
 
 const STATUS_MAP: Record<
   string,
-  { label: string; variant: "default" | "secondary" | "destructive" | "outline" }
+  { label: MessageKey; variant: "default" | "secondary" | "destructive" | "outline" }
 > = {
-  pending: { label: "Pending", variant: "secondary" },
-  processing: { label: "Processing", variant: "outline" },
-  completed: { label: "Completed", variant: "default" },
-  failed: { label: "Failed", variant: "destructive" },
+  pending: { label: "common.pending", variant: "secondary" },
+  processing: { label: "common.processing", variant: "outline" },
+  completed: { label: "common.completed", variant: "default" },
+  failed: { label: "common.failed", variant: "destructive" },
 };
 
 const SOURCES = [
-  { value: "", label: "All" },
-  { value: "web", label: "Web" },
-  { value: "api", label: "API" },
+  { value: "", label: "history.sourceAll" },
+  { value: "web", label: "history.sourceWeb" },
+  { value: "api", label: "history.sourceApi" },
 ] as const;
 
 const TASK_STATUSES = ["pending", "processing", "completed", "failed"] as const;
@@ -96,17 +96,26 @@ function useDebounce<T>(value: T, delay: number): T {
 }
 
 function Credential({ task, compact = false }: { task: OcrTask; compact?: boolean }) {
+  const { t } = useI18n();
   if (task.source === "web") {
-    return <span className={cn(compact && "text-xs text-muted-foreground")}>Web upload</span>;
+    return (
+      <span className={cn(compact && "text-xs text-muted-foreground")}>
+        {t("history.webUpload")}
+      </span>
+    );
   }
   if (!task.api_key) {
-    return <span className={cn("text-muted-foreground", compact && "text-xs")}>Legacy API</span>;
+    return (
+      <span className={cn("text-muted-foreground", compact && "text-xs")}>
+        {t("history.legacyApi")}
+      </span>
+    );
   }
   return (
     <div className="min-w-0">
       <p className={cn("truncate", compact ? "text-xs text-muted-foreground" : "text-sm")}>
-        {task.api_key.name || "Unnamed key"}
-        {task.api_key.revoked_at && " (revoked)"}
+        {task.api_key.name || t("common.unnamedKey")}
+        {task.api_key.revoked_at && t("history.revokedSuffix")}
       </p>
       {!compact && <code className="text-xs text-muted-foreground">{task.api_key.key_prefix}</code>}
     </div>
@@ -119,6 +128,7 @@ function isTaskStatus(value: string): value is OcrTask["status"] {
 
 export default function HistoryPage() {
   const { user } = useAuth();
+  const { locale, t } = useI18n();
   const isAdmin = user?.role === "admin";
   const [searchParams, setSearchParams] = useSearchParams();
   const [data, setData] = useState<TaskListResponse | null>(null);
@@ -191,7 +201,7 @@ export default function HistoryPage() {
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to load history filters");
+          setError(err instanceof Error ? err.message : t("history.loadFiltersFailed"));
         }
       }
     };
@@ -199,7 +209,7 @@ export default function HistoryPage() {
     return () => {
       cancelled = true;
     };
-  }, [isAdmin]);
+  }, [isAdmin, t]);
 
   const filters = useMemo<TaskFilters>(
     () => ({
@@ -218,11 +228,11 @@ export default function HistoryPage() {
     try {
       setData(await getTasks(page, 20, filters));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load tasks");
+      setError(err instanceof Error ? err.message : t("history.loadFailed"));
     } finally {
       setLoading(false);
     }
-  }, [filters, page]);
+  }, [filters, page, t]);
 
   useEffect(() => {
     void loadTasks();
@@ -234,7 +244,7 @@ export default function HistoryPage() {
   }, [isAdmin, keys, userId]);
 
   const handleDelete = async (id: string) => {
-    if (!confirm("Delete this record?")) return;
+    if (!confirm(t("history.confirmDelete"))) return;
     try {
       await deleteTask(id);
       setSelected((current) => {
@@ -246,12 +256,12 @@ export default function HistoryPage() {
       setData(refreshed);
       if (refreshed.tasks.length === 0 && page > 1) setPage(page - 1);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Delete failed");
+      setError(err instanceof Error ? err.message : t("history.deleteFailed"));
     }
   };
 
   const handleBulkDelete = async () => {
-    if (!confirm(`Delete ${selected.size} selected record(s)?`)) return;
+    if (!confirm(t("history.confirmDeleteCount", { count: selected.size }))) return;
     setBulkDeleting(true);
     setError("");
     try {
@@ -261,7 +271,7 @@ export default function HistoryPage() {
       setData(refreshed);
       if (refreshed.tasks.length === 0 && page > 1) setPage(page - 1);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Delete failed");
+      setError(err instanceof Error ? err.message : t("history.deleteFailed"));
     } finally {
       setBulkDeleting(false);
     }
@@ -302,17 +312,15 @@ export default function HistoryPage() {
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="mb-1 text-xs font-semibold uppercase text-muted-foreground">
-            {isAdmin ? "Operations" : "Recognition"}
+            {isAdmin ? t("history.operations") : t("history.recognition")}
           </p>
-          <h1 className="text-2xl font-semibold">Tasks</h1>
+          <h1 className="text-2xl font-semibold">{t("history.title")}</h1>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            {isAdmin
-              ? "Review OCR work by account, credential, and status."
-              : "Review your web uploads and per-key API activity."}
+            {isAdmin ? t("history.adminDescription") : t("history.userDescription")}
           </p>
         </div>
         <fieldset className="flex flex-wrap gap-1">
-          <legend className="sr-only">Filter tasks by channel</legend>
+          <legend className="sr-only">{t("history.filterChannel")}</legend>
           {SOURCES.map((item) => (
             <Button
               key={item.value}
@@ -321,7 +329,7 @@ export default function HistoryPage() {
               aria-pressed={source === item.value}
               onClick={() => setFilter("source", item.value)}
             >
-              {item.label}
+              {t(item.label)}
             </Button>
           ))}
         </fieldset>
@@ -340,8 +348,8 @@ export default function HistoryPage() {
           <Input
             ref={searchRef}
             type="search"
-            aria-label="Search tasks"
-            placeholder="Search filename or recognized text"
+            aria-label={t("history.searchAria")}
+            placeholder={t("history.searchPlaceholder")}
             value={searchInput}
             onChange={(event) => setSearchInput(event.target.value)}
             className="h-9 pl-9 pr-9"
@@ -349,7 +357,7 @@ export default function HistoryPage() {
           {searchInput && (
             <button
               type="button"
-              aria-label="Clear task search"
+              aria-label={t("history.clearSearch")}
               onClick={() => setSearchInput("")}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
             >
@@ -363,17 +371,17 @@ export default function HistoryPage() {
             value={userId || "all"}
             onValueChange={(value) => setFilter("user_id", value === "all" ? "" : value || "")}
           >
-            <SelectTrigger className="h-9 w-full" aria-label="Filter tasks by user">
+            <SelectTrigger className="h-9 w-full" aria-label={t("history.filterUser")}>
               <SelectValue>
                 {userId
                   ? users.find((account) => account.id === userId)?.name ||
                     users.find((account) => account.id === userId)?.email ||
-                    "Selected user"
-                  : "All users"}
+                    t("history.selectedUser")
+                  : t("history.allUsers")}
               </SelectValue>
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All users</SelectItem>
+              <SelectItem value="all">{t("history.allUsers")}</SelectItem>
               {users.map((account) => (
                 <SelectItem key={account.id} value={account.id}>
                   {account.name || account.email}
@@ -400,21 +408,21 @@ export default function HistoryPage() {
             setSelected(new Set());
           }}
         >
-          <SelectTrigger className="h-9 w-full" aria-label="Filter tasks by API key">
+          <SelectTrigger className="h-9 w-full" aria-label={t("history.filterKey")}>
             <SelectValue>
               {apiKeyId === "none"
-                ? "Legacy API / no key"
+                ? t("history.legacyApiNoKey")
                 : availableKeys.find((key) => key.id === apiKeyId)?.name ||
                   availableKeys.find((key) => key.id === apiKeyId)?.key_prefix ||
-                  "All API keys"}
+                  t("history.allKeys")}
             </SelectValue>
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All API keys</SelectItem>
-            <SelectItem value="none">Legacy API / no key</SelectItem>
+            <SelectItem value="all">{t("history.allKeys")}</SelectItem>
+            <SelectItem value="none">{t("history.legacyApiNoKey")}</SelectItem>
             {availableKeys.map((key) => (
               <SelectItem key={key.id} value={key.id}>
-                {key.name || "Unnamed key"} · {key.key_prefix}
+                {key.name || t("common.unnamedKey")} · {key.key_prefix}
                 {isAdmin && "owner_email" in key ? ` · ${key.owner_email}` : ""}
               </SelectItem>
             ))}
@@ -425,14 +433,16 @@ export default function HistoryPage() {
           value={status || "all"}
           onValueChange={(value) => setFilter("status", value === "all" ? "" : value || "")}
         >
-          <SelectTrigger className="h-9 w-full" aria-label="Filter tasks by status">
-            <SelectValue>{status ? STATUS_MAP[status].label : "All statuses"}</SelectValue>
+          <SelectTrigger className="h-9 w-full" aria-label={t("history.filterStatus")}>
+            <SelectValue>
+              {status ? t(STATUS_MAP[status].label) : t("history.allStatuses")}
+            </SelectValue>
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All statuses</SelectItem>
+            <SelectItem value="all">{t("history.allStatuses")}</SelectItem>
             {TASK_STATUSES.map((value) => (
               <SelectItem key={value} value={value}>
-                {STATUS_MAP[value].label}
+                {t(STATUS_MAP[value].label)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -449,16 +459,18 @@ export default function HistoryPage() {
             className="text-destructive"
             onClick={() => setError("")}
           >
-            Dismiss
+            {t("common.dismiss")}
           </Button>
         </div>
       )}
 
       {selected.size > 0 && (
         <div className="mb-3 flex items-center gap-3 border bg-muted/60 px-4 py-2.5">
-          <span className="text-sm font-medium">{selected.size} selected</span>
+          <span className="text-sm font-medium">
+            {t("history.selected", { count: selected.size })}
+          </span>
           <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())}>
-            Clear
+            {t("common.clear")}
           </Button>
           <div className="flex-1" />
           <Button
@@ -468,7 +480,7 @@ export default function HistoryPage() {
             onClick={() => void handleBulkDelete()}
           >
             {!bulkDeleting && <Trash2 />}
-            Delete {selected.size}
+            {t("history.deleteCount", { count: selected.size })}
           </Button>
         </div>
       )}
@@ -480,13 +492,13 @@ export default function HistoryPage() {
           icon={Inbox}
           title={
             search || source || status || apiKeyId || userId
-              ? "No matching tasks"
-              : "No records yet"
+              ? t("history.noMatches")
+              : t("history.noRecords")
           }
           description={
             search || source || status || apiKeyId || userId
-              ? "Adjust the current filters."
-              : "Upload a document and it will appear here."
+              ? t("history.adjustFilters")
+              : t("history.uploadHint")
           }
         />
       ) : (
@@ -500,15 +512,17 @@ export default function HistoryPage() {
                       checked={allChecked}
                       indeterminate={someChecked}
                       onCheckedChange={toggleAll}
-                      aria-label="Select all"
+                      aria-label={t("history.selectAll")}
                     />
                   </TableHead>
-                  <TableHead>File</TableHead>
-                  {isAdmin && <TableHead className="hidden lg:table-cell">User</TableHead>}
-                  <TableHead className="hidden md:table-cell">Credential</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="hidden xl:table-cell">Size</TableHead>
-                  <TableHead className="hidden sm:table-cell">Created</TableHead>
+                  <TableHead>{t("history.file")}</TableHead>
+                  {isAdmin && (
+                    <TableHead className="hidden lg:table-cell">{t("common.user")}</TableHead>
+                  )}
+                  <TableHead className="hidden md:table-cell">{t("history.credential")}</TableHead>
+                  <TableHead>{t("common.status")}</TableHead>
+                  <TableHead className="hidden xl:table-cell">{t("history.size")}</TableHead>
+                  <TableHead className="hidden sm:table-cell">{t("common.created")}</TableHead>
                   <TableHead className="w-10" />
                 </TableRow>
               </TableHeader>
@@ -526,7 +540,7 @@ export default function HistoryPage() {
                         <Checkbox
                           checked={checked}
                           onCheckedChange={() => toggleOne(task.id)}
-                          aria-label={`Select ${task.original_name}`}
+                          aria-label={t("history.selectFile", { name: task.original_name })}
                         />
                       </TableCell>
                       <TableCell className="max-w-[140px] font-medium sm:max-w-[260px]">
@@ -536,9 +550,13 @@ export default function HistoryPage() {
                         >
                           <HighlightText text={task.original_name} query={search} />
                         </Link>
+                        <p className="mt-0.5 truncate text-xs font-normal text-muted-foreground">
+                          {task.ocr_provider === "unlimited-ocr-vllm" ? "Unlimited-OCR" : "MineRU"}
+                          {` · ${task.ocr_model || task.backend}`}
+                        </p>
                         {isAdmin && (
                           <p className="mt-0.5 truncate text-xs font-normal text-muted-foreground lg:hidden">
-                            {task.owner_email || "Deleted user"}
+                            {task.owner_email || t("history.deletedUser")}
                           </p>
                         )}
                         <div className="mt-0.5 md:hidden">
@@ -552,7 +570,7 @@ export default function HistoryPage() {
                       </TableCell>
                       {isAdmin && (
                         <TableCell className="hidden max-w-56 truncate text-muted-foreground lg:table-cell">
-                          {task.owner_email || "Deleted user"}
+                          {task.owner_email || t("history.deletedUser")}
                         </TableCell>
                       )}
                       <TableCell className="hidden md:table-cell">
@@ -567,21 +585,26 @@ export default function HistoryPage() {
                               "border-success bg-success/10 text-success",
                           )}
                         >
-                          {taskStatus.label}
+                          {t(taskStatus.label)}
                         </Badge>
                       </TableCell>
                       <TableCell className="hidden text-muted-foreground xl:table-cell">
                         {formatSize(task.file_size)}
                       </TableCell>
                       <TableCell className="hidden text-muted-foreground sm:table-cell">
-                        {dayjs(task.created_at).format("MM-DD HH:mm")}
+                        {new Intl.DateTimeFormat(locale, {
+                          month: "2-digit",
+                          day: "2-digit",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        }).format(new Date(task.created_at))}
                       </TableCell>
                       <TableCell className="w-10">
                         <Button
                           variant="ghost"
                           size="icon"
                           className="size-8 text-muted-foreground hover:text-destructive"
-                          aria-label={`Delete ${task.original_name}`}
+                          aria-label={t("history.deleteFile", { name: task.original_name })}
                           onClick={() => void handleDelete(task.id)}
                         >
                           <Trash2 />
@@ -601,7 +624,7 @@ export default function HistoryPage() {
                 size="icon"
                 className="size-8"
                 disabled={page <= 1}
-                aria-label="Previous task page"
+                aria-label={t("history.previousPage")}
                 onClick={() => setPage(page - 1)}
               >
                 <ChevronLeft />
@@ -614,7 +637,7 @@ export default function HistoryPage() {
                 size="icon"
                 className="size-8"
                 disabled={page >= data.pagination.pages}
-                aria-label="Next task page"
+                aria-label={t("history.nextPage")}
                 onClick={() => setPage(page + 1)}
               >
                 <ChevronRight />

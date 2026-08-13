@@ -3,7 +3,13 @@ import { z } from "zod";
 import { revokeApiKeyAdmin } from "../apikey.ts";
 import { auth, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "../auth.ts";
 import db from "../db.ts";
-import { getSystemSettings, SystemSettingsSchema, updateSystemSettings } from "../settings.ts";
+import { MINERU_PROTOCOL_VERSION } from "../mineru.ts";
+import {
+  getSystemSettings,
+  OcrProviderSchema,
+  SystemSettingsSchema,
+  updateSystemSettings,
+} from "../settings.ts";
 import { getUserId } from "./helpers.ts";
 
 export const adminApp = new Hono();
@@ -35,29 +41,92 @@ adminApp.put("/api/admin/settings", async (c) => {
 });
 
 adminApp.post("/api/admin/settings/test", async (c) => {
-  const { mineru_url } = getSystemSettings();
+  const settings = getSystemSettings();
+  let input: unknown = {};
+  const rawBody = await c.req.text();
+  if (rawBody.trim()) {
+    try {
+      input = JSON.parse(rawBody);
+    } catch {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+  }
+  const selection = z
+    .object({ ocr_provider: OcrProviderSchema.optional() })
+    .strict()
+    .safeParse(input);
+  if (!selection.success) return c.json({ error: "Invalid OCR provider" }, 400);
+
+  const provider = selection.data.ocr_provider ?? settings.ocr_provider;
   const startedAt = performance.now();
+  const isUnlimited = provider === "unlimited-ocr-vllm";
+  const endpoint = isUnlimited
+    ? unlimitedOcrModelsEndpoint(settings.unlimited_ocr_url)
+    : `${settings.mineru_url.replace(/\/+$/, "")}/health`;
+  const headers: Record<string, string> = {};
+  if (isUnlimited && process.env.UNLIMITED_OCR_API_KEY) {
+    headers.Authorization = `Bearer ${process.env.UNLIMITED_OCR_API_KEY}`;
+  }
 
   try {
-    const response = await fetch(mineru_url, {
+    const response = await fetch(endpoint, {
+      headers,
       signal: AbortSignal.timeout(5_000),
     });
     const latency_ms = Math.round(performance.now() - startedAt);
+    if (!isUnlimited) {
+      const health = (await response.json()) as {
+        status?: string;
+        version?: string;
+        protocol_version?: number;
+        error?: string;
+      };
+      const protocolMatches = health.protocol_version === MINERU_PROTOCOL_VERSION;
+      const ok = response.ok && health.status === "healthy" && protocolMatches;
+      let message: string;
+      if (!response.ok || health.status !== "healthy") {
+        message = health.error || `MineRU health check failed (HTTP ${response.status})`;
+      } else if (!protocolMatches) {
+        message = `Unsupported MineRU protocol ${health.protocol_version ?? "unknown"}; expected ${MINERU_PROTOCOL_VERSION}`;
+      } else {
+        message = `MineRU ${health.version || "unknown"} is healthy (protocol v${health.protocol_version})`;
+      }
+      return c.json({
+        ok,
+        status: response.status,
+        latency_ms,
+        message,
+        version: health.version,
+        protocol_version: health.protocol_version,
+      });
+    }
+
     return c.json({
-      ok: true,
+      ok: response.ok,
       status: response.status,
       latency_ms,
-      message: `MineRU is reachable (HTTP ${response.status})`,
+      message: response.ok
+        ? `Unlimited-OCR is reachable (HTTP ${response.status})`
+        : `Unlimited-OCR returned HTTP ${response.status}`,
     });
   } catch {
     return c.json({
       ok: false,
       status: 0,
       latency_ms: Math.round(performance.now() - startedAt),
-      message: "MineRU connection failed",
+      message: `${isUnlimited ? "Unlimited-OCR" : "MineRU"} connection failed`,
     });
   }
 });
+
+function unlimitedOcrModelsEndpoint(baseUrl: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, "");
+  if (trimmed.endsWith("/v1/chat/completions")) {
+    return `${trimmed.slice(0, -"/chat/completions".length)}/models`;
+  }
+  if (trimmed.endsWith("/v1")) return `${trimmed}/models`;
+  return `${trimmed}/v1/models`;
+}
 
 adminApp.get("/api/admin/overview", (c) => {
   const users = (db.prepare("SELECT COUNT(*) AS total FROM user").get() as { total: number }).total;

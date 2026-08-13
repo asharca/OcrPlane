@@ -24,7 +24,7 @@ app.doc("/api/openapi", {
     title: "OcrPlane API",
     version: "1.0.0",
     description:
-      "OCR document parsing service powered by MineRU. Supports PDF, PNG, JPG, JP2, WebP, TIFF, BMP, GIF, DOCX, XLSX, and PPTX.\n\n" +
+      "Multi-provider OCR document parsing service powered by MineRU or a local Unlimited-OCR vLLM endpoint. Supports PDF, PNG, JPG, JP2, WebP, TIFF, BMP, GIF, DOCX, XLSX, and PPTX. Administrators configure endpoints and defaults; each OCR request may select a configured provider and model.\n\n" +
       "## Authentication\n\n" +
       "This API uses two authentication methods:\n\n" +
       "### 1. Session Cookie (Web UI)\n" +

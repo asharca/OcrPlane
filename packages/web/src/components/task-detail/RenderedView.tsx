@@ -1,6 +1,7 @@
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Textarea } from "@/components/ui/textarea";
+import { useI18n } from "@/contexts/I18nContext";
 import { sanitizeTableHtml } from "@/lib/sanitize";
 import type { ContentBlock } from "../../api.ts";
 import {
@@ -27,19 +28,20 @@ export function RenderedView({
   onEditMdChange,
   searchQuery,
 }: RenderedViewProps) {
+  const { t } = useI18n();
   if (editing) {
     return (
       <Textarea
         value={editMd}
         onChange={(e) => onEditMdChange(e.target.value)}
         className="min-h-[600px] font-mono text-sm leading-relaxed resize-none"
-        placeholder="Edit markdown content..."
+        placeholder={t("task.editPlaceholder")}
       />
     );
   }
 
   if (blocks.length === 0 && !resultMd) {
-    return <div className="text-center py-12 text-muted-foreground">No result</div>;
+    return <div className="text-center py-12 text-muted-foreground">{t("task.noResult")}</div>;
   }
 
   if (resultMd) {
@@ -65,7 +67,10 @@ export function RenderedView({
               {block.img_url && (
                 <img
                   src={block.img_url}
-                  alt={block.img_path || `extracted ${block.type}`}
+                  alt={
+                    block.img_path ||
+                    (block.type === "image" ? t("task.extractedImage") : `extracted ${block.type}`)
+                  }
                   className="h-auto max-w-full rounded-lg"
                 />
               )}

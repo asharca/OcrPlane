@@ -6,9 +6,11 @@ import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/AuthContext";
+import { useI18n } from "@/contexts/I18nContext";
 import { useFormSubmit } from "@/hooks/use-form-submit";
 
 export default function RegisterPage() {
+  const { t } = useI18n();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -18,37 +20,37 @@ export default function RegisterPage() {
   const { loading, error, submit } = useFormSubmit();
 
   const onSubmit = submit(async () => {
-    if (password !== confirmPassword) throw new Error("Passwords do not match");
-    if (password.length < 8) throw new Error("Password must be at least 8 characters");
+    if (password !== confirmPassword) throw new Error(t("auth.passwordMismatch"));
+    if (password.length < 8) throw new Error(t("auth.passwordTooShort"));
     await register(email, password, name);
     navigate("/", { replace: true });
   });
 
   return (
     <AuthLayout
-      title="Create account"
-      description="Create an account to recognize documents in the web workspace or through the API."
+      title={t("auth.createAccount")}
+      description={t("auth.createDescription")}
       footer={
         <>
-          Already registered?{" "}
+          {t("auth.alreadyRegistered")}{" "}
           <Link to="/login" className="font-medium text-foreground underline underline-offset-4">
-            Sign in
+            {t("auth.signIn")}
           </Link>
         </>
       }
     >
       <form onSubmit={onSubmit} className="space-y-4">
-        <FormField label="Name (optional)" htmlFor="name">
+        <FormField label={t("auth.nameOptional")} htmlFor="name">
           <Input
             id="name"
             type="text"
             autoComplete="name"
-            placeholder="Your name"
+            placeholder={t("auth.yourName")}
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
         </FormField>
-        <FormField label="Email" htmlFor="email">
+        <FormField label={t("auth.email")} htmlFor="email">
           <Input
             id="email"
             type="email"
@@ -59,24 +61,24 @@ export default function RegisterPage() {
             required
           />
         </FormField>
-        <FormField label="Password" htmlFor="password" hint="At least 8 characters">
+        <FormField label={t("auth.password")} htmlFor="password" hint={t("auth.atLeastEight")}>
           <Input
             id="password"
             type="password"
             autoComplete="new-password"
-            placeholder="Create a password"
+            placeholder={t("auth.createPassword")}
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             minLength={8}
             required
           />
         </FormField>
-        <FormField label="Confirm password" htmlFor="confirm-password">
+        <FormField label={t("auth.confirmPassword")} htmlFor="confirm-password">
           <Input
             id="confirm-password"
             type="password"
             autoComplete="new-password"
-            placeholder="Repeat your password"
+            placeholder={t("auth.repeatPassword")}
             value={confirmPassword}
             onChange={(event) => setConfirmPassword(event.target.value)}
             minLength={8}
@@ -91,7 +93,7 @@ export default function RegisterPage() {
         )}
         <Button type="submit" className="h-9 w-full" loading={loading}>
           {!loading && <UserPlus />}
-          Create account
+          {t("auth.createAccount")}
         </Button>
       </form>
     </AuthLayout>

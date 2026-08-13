@@ -18,6 +18,11 @@ COPY packages/server/ packages/server/
 FROM oven/bun:1-slim
 WORKDIR /app
 
+# Unlimited-OCR rasterizes PDF pages with pdftoppm at runtime.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends poppler-utils \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=base /app/package.json /app/bun.lock ./
 COPY --from=base /app/packages/server/ packages/server/
 COPY --from=base /app/packages/web/dist packages/web/dist

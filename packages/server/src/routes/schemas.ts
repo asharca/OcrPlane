@@ -1,4 +1,5 @@
 import { z } from "@hono/zod-openapi";
+import { OcrModelSchema, OcrProviderSchema } from "../settings.ts";
 
 export const ErrorSchema = z
   .object({
@@ -61,6 +62,8 @@ export const TaskSchema = z
     original_name: z.string(),
     status: TaskStatusSchema,
     source: z.enum(["web", "api"]),
+    ocr_provider: z.string(),
+    ocr_model: z.string().nullable(),
     backend: z.string(),
     lang: z.string(),
     result_md: z.string().nullable(),
@@ -83,6 +86,8 @@ export const TaskSummarySchema = z
     original_name: z.string(),
     status: TaskStatusSchema,
     source: z.enum(["web", "api"]),
+    ocr_provider: z.string(),
+    ocr_model: z.string().nullable(),
     backend: z.string(),
     lang: z.string(),
     progress: z.string().nullable().optional(),
@@ -133,6 +138,8 @@ export const SyncResultSchema = z
 export const UploadRequestSchema = z
   .object({
     file: z.any(),
+    ocr_provider: OcrProviderSchema.optional(),
+    ocr_model: OcrModelSchema.optional(),
   })
   .openapi("UploadRequest", {
     description: "Upload a PDF, image (PNG/JPG/JP2/WebP/TIFF/BMP/GIF), DOCX, XLSX, or PPTX file.",
@@ -143,8 +150,26 @@ export const ApiParseRequestSchema = z
     file: z.any(),
     start_page_id: z.string().optional(),
     end_page_id: z.string().optional(),
+    ocr_provider: OcrProviderSchema.optional(),
+    ocr_model: OcrModelSchema.optional(),
   })
   .openapi("ApiParseRequest");
+
+export const OcrOptionsSchema = z
+  .object({
+    providers: z.array(
+      z.object({
+        id: OcrProviderSchema,
+        label: z.string(),
+        models: z.array(z.string()),
+        default_model: z.string(),
+        allow_custom_model: z.boolean(),
+      }),
+    ),
+    default_provider: OcrProviderSchema,
+    default_model: z.string(),
+  })
+  .openapi("OcrOptions");
 
 export const UpdateTaskRequestSchema = z
   .object({
@@ -156,10 +181,13 @@ export const UpdateTaskRequestSchema = z
 export const ReprocessRequestSchema = z
   .object({
     rotate: z.number().optional(),
-    rotate_pages: z.array(z.number()).optional(),
+    rotate_pages: z.array(z.number().int().nonnegative()).optional(),
     rotations: z.record(z.string(), z.number()).optional(),
-    page_indices: z.array(z.number()).optional(),
+    page_indices: z.array(z.number().int().nonnegative()).optional(),
+    ocr_provider: OcrProviderSchema.optional(),
+    ocr_model: OcrModelSchema.optional(),
   })
+  .strict()
   .openapi("ReprocessRequest");
 
 export const BatchDeleteRequestSchema = z.object({ ids: z.array(z.string().uuid()) });

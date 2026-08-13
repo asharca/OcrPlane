@@ -1,6 +1,7 @@
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useI18n } from "@/contexts/I18nContext";
 
 interface DownloadButtonProps {
   content: string;
@@ -10,6 +11,7 @@ interface DownloadButtonProps {
 }
 
 export function DownloadButton({ content, filename, label, mimeType }: DownloadButtonProps) {
+  const { t } = useI18n();
   const handleDownload = () => {
     const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
@@ -38,7 +40,7 @@ export function DownloadButton({ content, filename, label, mimeType }: DownloadB
           {label}
         </Button>
       </TooltipTrigger>
-      <TooltipContent>Download as file</TooltipContent>
+      <TooltipContent>{t("task.downloadAsFile")}</TooltipContent>
     </Tooltip>
   );
 }

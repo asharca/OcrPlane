@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  ExternalLink,
   FileText,
   LayoutList,
   Loader2,
@@ -23,6 +24,7 @@ import { pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 import { Link, useParams } from "react-router-dom";
+import { OcrSourceLinks } from "@/components/OcrSourceLinks";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -34,13 +36,27 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { type Locale, type MessageKey, useI18n } from "@/contexts/I18nContext";
 import { cn } from "@/lib/utils";
 import {
   type ContentBlock,
   fileUrl,
+  getOcrOptions,
   getTask,
+  type OcrOptions,
+  type OcrProviderOption,
+  type OcrRequestOptions,
   type OcrTask,
   reprocessTask,
   updateTaskContent,
@@ -52,6 +68,7 @@ import { ImageOverlay } from "../components/task-detail/ImageOverlay.tsx";
 import { PdfViewer } from "../components/task-detail/PdfViewer.tsx";
 import { RenderedView } from "../components/task-detail/RenderedView.tsx";
 import { useDebounce } from "../components/task-detail/utils.tsx";
+import { BACKENDS, localizedOptionLabel, OCR_PROVIDERS, ocrSourceUrls } from "../settings.ts";
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -60,6 +77,45 @@ pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 function basename(name: string): string {
   const stripped = name.replace(/\.[^.]+$/, "");
   return stripped || name;
+}
+
+function recognitionLabel(task: OcrTask): string {
+  const provider = task.ocr_provider === "unlimited-ocr-vllm" ? "Unlimited-OCR" : "MineRU";
+  return `${provider} · ${task.ocr_model || task.backend}`;
+}
+
+function modelsFor(provider: OcrProviderOption): string[] {
+  if (provider.models?.length) return provider.models;
+  if (provider.id === "mineru") return BACKENDS.map((backend) => backend.value);
+  return provider.default_model ? [provider.default_model] : [];
+}
+
+function defaultModelFor(catalog: OcrOptions, provider: OcrProviderOption): string {
+  return (
+    provider.default_model ||
+    (provider.id === catalog.default_provider ? catalog.default_model : undefined) ||
+    modelsFor(provider)[0] ||
+    ""
+  );
+}
+
+function providerLabel(provider: OcrProviderOption, locale: Locale): string {
+  const knownProvider = OCR_PROVIDERS.find((option) => option.value === provider.id);
+  return knownProvider ? localizedOptionLabel(knownProvider, locale) : provider.label;
+}
+
+function modelLabel(providerId: string, model: string, locale: Locale): string {
+  if (providerId !== "mineru") return model;
+  const backend = BACKENDS.find((option) => option.value === model);
+  return backend ? localizedOptionLabel(backend, locale) : model;
+}
+
+function originalRecognitionOptions(task: OcrTask): OcrRequestOptions {
+  if (!task.ocr_provider) return {};
+  return {
+    ocr_provider: task.ocr_provider,
+    ocr_model: task.ocr_model || undefined,
+  };
 }
 
 function useMediaQuery(query: string): boolean {
@@ -85,17 +141,18 @@ function useMediaQuery(query: string): boolean {
 
 const STATUS_CONFIG: Record<
   string,
-  { label: string; variant: "default" | "secondary" | "destructive" | "outline" }
+  { label: MessageKey; variant: "default" | "secondary" | "destructive" | "outline" }
 > = {
-  pending: { label: "Pending", variant: "secondary" },
-  processing: { label: "Processing", variant: "outline" },
-  completed: { label: "Completed", variant: "default" },
-  failed: { label: "Failed", variant: "destructive" },
+  pending: { label: "common.pending", variant: "secondary" },
+  processing: { label: "common.processing", variant: "outline" },
+  completed: { label: "common.completed", variant: "default" },
+  failed: { label: "common.failed", variant: "destructive" },
 };
 
 // ---- Main component ----
 
 export default function TaskDetail() {
+  const { locale, t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const [task, setTask] = useState<OcrTask | null>(null);
   const [error, setError] = useState("");
@@ -124,6 +181,40 @@ export default function TaskDetail() {
 
   // Re-OCR dialog
   const [reprocessDialogOpen, setReprocessDialogOpen] = useState(false);
+  const [ocrCatalog, setOcrCatalog] = useState<OcrOptions | null>(null);
+  const [ocrCatalogError, setOcrCatalogError] = useState("");
+  const [reprocessProvider, setReprocessProvider] = useState("");
+  const [reprocessModel, setReprocessModel] = useState("");
+  const initializedReprocessTask = useRef("");
+
+  const loadOcrCatalog = useCallback(async () => {
+    setOcrCatalogError("");
+    try {
+      setOcrCatalog(await getOcrOptions());
+    } catch (err) {
+      setOcrCatalogError(err instanceof Error ? err.message : t("upload.optionsFailed"));
+    }
+  }, [t]);
+
+  useEffect(() => {
+    void loadOcrCatalog();
+  }, [loadOcrCatalog]);
+
+  useEffect(() => {
+    if (!task || !ocrCatalog || initializedReprocessTask.current === task.id) return;
+    const provider =
+      ocrCatalog.providers.find((option) => option.id === task.ocr_provider) ||
+      ocrCatalog.providers.find((option) => option.id === ocrCatalog.default_provider) ||
+      ocrCatalog.providers[0];
+    if (!provider) return;
+    initializedReprocessTask.current = task.id;
+    setReprocessProvider(provider.id);
+    setReprocessModel(
+      task.ocr_provider === provider.id && task.ocr_model
+        ? task.ocr_model
+        : defaultModelFor(ocrCatalog, provider),
+    );
+  }, [ocrCatalog, task]);
 
   // File version key to force reload after server-side rotation
   const [fileVersion, setFileVersion] = useState(0);
@@ -150,7 +241,7 @@ export default function TaskDetail() {
         setTask(t);
         if (t.status === "pending" || t.status === "processing") timer = setTimeout(poll, 2000);
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load");
+        if (!cancelled) setError(err instanceof Error ? err.message : t("task.loadFailed"));
       }
     };
     poll();
@@ -158,7 +249,7 @@ export default function TaskDetail() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [id]);
+  }, [id, t]);
 
   const blocks = (task?.content_list || []).filter((b) => b.type !== "discarded");
 
@@ -291,7 +382,7 @@ export default function TaskDetail() {
       }
       setEditing(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Save failed");
+      setError(err instanceof Error ? err.message : t("task.saveFailed"));
     } finally {
       setSaving(false);
     }
@@ -344,36 +435,42 @@ export default function TaskDetail() {
 
   // Poll for page-rotation re-OCR without showing the global progress bar.
   // Keeps task.status as "completed" in the UI until done, then navigates to targetPage.
-  const pollPageRotationUntilDone = useCallback(async (taskId: string, targetPage: number) => {
-    try {
-      const t = await getTask(taskId);
-      if (t.status === "pending" || t.status === "processing") {
-        setTimeout(() => pollPageRotationUntilDone(taskId, targetPage), 2000);
-      } else {
-        setTask(t);
-        setFileVersion((v) => v + 1);
+  const pollPageRotationUntilDone = useCallback(
+    async (taskId: string, targetPage: number) => {
+      try {
+        const t = await getTask(taskId);
+        if (t.status === "pending" || t.status === "processing") {
+          setTimeout(() => pollPageRotationUntilDone(taskId, targetPage), 2000);
+        } else {
+          setTask(t);
+          setFileVersion((v) => v + 1);
+          setRotating(false);
+          setRotatingPageNums([]);
+          setPdfPage(targetPage);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : t("task.rotationFailed"));
         setRotating(false);
         setRotatingPageNums([]);
-        setPdfPage(targetPage);
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Rotation failed");
-      setRotating(false);
-      setRotatingPageNums([]);
-    }
-  }, []);
+    },
+    [t],
+  );
 
   const confirmRotateImage = async () => {
     if (!task || imageRotation === 0) return;
     setRotating(true);
     setEditing(false);
     try {
-      await reprocessTask(task.id, { rotate: imageRotation });
+      await reprocessTask(task.id, {
+        rotate: imageRotation,
+        ...originalRecognitionOptions(task),
+      });
       setTask({ ...task, status: "processing" } as OcrTask);
       setImageRotation(0);
       setTimeout(() => pollUntilDone(task.id), 1000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Rotation failed");
+      setError(err instanceof Error ? err.message : t("task.rotationFailed"));
       setRotating(false);
     }
   };
@@ -396,12 +493,15 @@ export default function TaskDetail() {
     setEditing(false);
     setRotatingPageNums(rotatedPageNums);
     try {
-      await reprocessTask(task.id, { rotations });
+      await reprocessTask(task.id, {
+        rotations,
+        ...originalRecognitionOptions(task),
+      });
       setPageRotations({});
       // Use page-rotation poll: no global progress bar, navigates to target page when done
       setTimeout(() => pollPageRotationUntilDone(task.id, targetPage), 1000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Rotation failed");
+      setError(err instanceof Error ? err.message : t("task.rotationFailed"));
       setRotating(false);
       setRotatingPageNums([]);
     }
@@ -409,16 +509,19 @@ export default function TaskDetail() {
 
   // Full re-OCR (no rotation)
   const handleReprocess = async () => {
-    if (!task) return;
+    if (!task || !reprocessProvider || !reprocessModel.trim()) return;
     setReprocessDialogOpen(false);
     setRotating(true);
     setEditing(false);
     try {
-      await reprocessTask(task.id);
+      await reprocessTask(task.id, {
+        ocr_provider: reprocessProvider,
+        ocr_model: reprocessModel.trim(),
+      });
       setTask({ ...task, status: "processing" } as OcrTask);
       setTimeout(() => pollUntilDone(task.id), 1000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Reprocess failed");
+      setError(err instanceof Error ? err.message : t("task.reprocessFailed"));
       setRotating(false);
     }
   };
@@ -438,20 +541,33 @@ export default function TaskDetail() {
     return (
       <div className="flex items-center justify-center h-[calc(100vh-3.5rem)] text-muted-foreground gap-2">
         <Loader2 className="h-5 w-5 animate-spin" />
-        Loading...
+        {t("task.loading")}
       </div>
     );
 
   const isProcessing = task.status === "pending" || task.status === "processing";
   const isImage = /\.(png|jpe?g|webp|gif|bmp|tiff)$/i.test(task.filename);
   const isPdf = /\.pdf$/i.test(task.filename);
+  const reprocessProviderOption = ocrCatalog?.providers.find(
+    (option) => option.id === reprocessProvider,
+  );
+  const reprocessModels = reprocessProviderOption ? modelsFor(reprocessProviderOption) : [];
+  const taskSources = ocrSourceUrls(task.ocr_provider || "mineru", task.ocr_model || task.backend);
+  const taskSourceUrl = taskSources.model || taskSources.provider;
+  const changeReprocessProvider = (providerId: string) => {
+    if (!ocrCatalog) return;
+    const provider = ocrCatalog.providers.find((option) => option.id === providerId);
+    if (!provider) return;
+    setReprocessProvider(provider.id);
+    setReprocessModel(defaultModelFor(ocrCatalog, provider));
+  };
   const status = STATUS_CONFIG[task.status] || STATUS_CONFIG.pending;
   const credentialLabel =
     task.source === "web"
-      ? "Web upload"
+      ? t("task.webUpload")
       : task.api_key
-        ? `${task.api_key.name || "Unnamed key"} · ${task.api_key.key_prefix}${task.api_key.revoked_at ? " · revoked" : ""}`
-        : "Legacy API";
+        ? `${task.api_key.name || t("common.unnamedKey")} · ${task.api_key.key_prefix}${task.api_key.revoked_at ? ` · ${t("task.revoked")}` : ""}`
+        : t("task.legacyApi");
 
   const pageWidths = task.pages?.map((p) => p.width);
   const pageHeights = task.pages?.map((p) => p.height);
@@ -471,12 +587,12 @@ export default function TaskDetail() {
                 className="size-9 text-muted-foreground md:size-7"
                 onClick={handleRotateImage}
                 disabled={rotating}
-                aria-label="Rotate image 90 degrees"
+                aria-label={t("task.rotateImage")}
               >
                 <RotateCw className="h-4 w-4" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Rotate 90° (preview)</TooltipContent>
+            <TooltipContent>{t("task.rotatePreview")}</TooltipContent>
           </Tooltip>
 
           {imageRotation > 0 && (
@@ -496,7 +612,7 @@ export default function TaskDetail() {
                 ) : (
                   <CheckCircle className="h-3.5 w-3.5" />
                 )}
-                Re-OCR
+                {t("task.reOcr")}
               </Button>
             </>
           )}
@@ -508,7 +624,7 @@ export default function TaskDetail() {
                 href={fileDownloadUrl}
                 target="_blank"
                 rel="noreferrer"
-                aria-label="Download source image"
+                aria-label={t("task.downloadSourceImage")}
                 className={cn(
                   buttonVariants({ variant: "ghost", size: "icon" }),
                   "size-9 text-muted-foreground md:size-7",
@@ -517,7 +633,7 @@ export default function TaskDetail() {
                 <Download className="h-4 w-4" />
               </a>
             </TooltipTrigger>
-            <TooltipContent>Download image</TooltipContent>
+            <TooltipContent>{t("task.downloadImage")}</TooltipContent>
           </Tooltip>
         </div>
       )}
@@ -557,7 +673,7 @@ export default function TaskDetail() {
               rel="noreferrer"
               className="text-primary hover:underline"
             >
-              Download file
+              {t("task.downloadFile")}
             </a>
           </div>
         )}
@@ -607,7 +723,7 @@ export default function TaskDetail() {
         <div className="flex min-w-0 items-center gap-2 xl:flex-1">
           <Link
             to="/history"
-            aria-label="Back to tasks"
+            aria-label={t("task.back")}
             className={cn(
               buttonVariants({ variant: "ghost", size: "icon" }),
               "size-9 shrink-0 text-muted-foreground md:size-8",
@@ -630,14 +746,27 @@ export default function TaskDetail() {
               task.status === "completed" && "border-success bg-success/10 text-success",
             )}
           >
-            {status.label}
+            {t(status.label)}
           </Badge>
-          <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
-            {task.backend}
-          </span>
+          {taskSourceUrl ? (
+            <a
+              href={taskSourceUrl}
+              target="_blank"
+              rel="noreferrer"
+              title={taskSourceUrl}
+              className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:underline sm:inline-flex"
+            >
+              {recognitionLabel(task)}
+              <ExternalLink className="size-3" />
+            </a>
+          ) : (
+            <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
+              {recognitionLabel(task)}
+            </span>
+          )}
           {blocks.length > 0 && (
             <span className="hidden shrink-0 text-xs text-muted-foreground lg:inline">
-              {blocks.length} regions
+              {t("task.regions", { count: blocks.length })}
             </span>
           )}
         </div>
@@ -657,7 +786,7 @@ export default function TaskDetail() {
               aria-pressed={viewMode === "document"}
             >
               <FileText className="h-3.5 w-3.5" />
-              Document
+              {t("task.document")}
             </Button>
             <Button
               variant={viewMode === "blocks" ? "default" : "ghost"}
@@ -670,7 +799,7 @@ export default function TaskDetail() {
               aria-pressed={viewMode === "blocks"}
             >
               <LayoutList className="h-3.5 w-3.5" />
-              Blocks
+              {t("task.blocks")}
             </Button>
           </div>
 
@@ -684,7 +813,7 @@ export default function TaskDetail() {
               onClick={startEditing}
             >
               <Pencil className="h-3.5 w-3.5" />
-              Edit
+              {t("task.edit")}
             </Button>
           )}
           {editing && (
@@ -701,7 +830,7 @@ export default function TaskDetail() {
                 ) : (
                   <Save className="h-3.5 w-3.5" />
                 )}
-                Save
+                {t("common.save")}
               </Button>
               <Button
                 variant="ghost"
@@ -710,7 +839,7 @@ export default function TaskDetail() {
                 onClick={cancelEditing}
               >
                 <X className="h-3.5 w-3.5" />
-                Cancel
+                {t("common.cancel")}
               </Button>
             </>
           )}
@@ -728,7 +857,7 @@ export default function TaskDetail() {
               ) : (
                 <RefreshCw className="h-3.5 w-3.5" />
               )}
-              Re-OCR
+              {t("task.reOcr")}
             </Button>
           )}
 
@@ -742,7 +871,7 @@ export default function TaskDetail() {
                 if (docSearchOpen) setDocSearch("");
                 else setMobilePane("result");
               }}
-              aria-label="Search recognized document"
+              aria-label={t("task.search")}
             >
               <Search className="h-4 w-4" />
             </Button>
@@ -753,7 +882,7 @@ export default function TaskDetail() {
             size="icon"
             className="hidden size-8 text-muted-foreground lg:inline-flex"
             onClick={() => setDocPanelOpen(!docPanelOpen)}
-            aria-label={docPanelOpen ? "Hide source document" : "Show source document"}
+            aria-label={docPanelOpen ? t("task.hideSource") : t("task.showSource")}
           >
             {docPanelOpen ? (
               <PanelLeftClose className="h-4 w-4" />
@@ -762,12 +891,12 @@ export default function TaskDetail() {
             )}
           </Button>
 
-          {!editing && <CopyButton text={task.result_md || ""} label="Copy MD" />}
+          {!editing && <CopyButton text={task.result_md || ""} label={t("task.copyMd")} />}
           {!editing && task.result_md && (
             <DownloadButton
               content={task.result_md}
               filename={`${basename(task.original_name)}.md`}
-              label="Download MD"
+              label={t("task.downloadMd")}
               mimeType="text/markdown"
             />
           )}
@@ -775,7 +904,7 @@ export default function TaskDetail() {
             <DownloadButton
               content={JSON.stringify(task.content_list, null, 2)}
               filename={`${basename(task.original_name)}.json`}
-              label="Download JSON"
+              label={t("task.downloadJson")}
               mimeType="application/json"
             />
           )}
@@ -789,7 +918,7 @@ export default function TaskDetail() {
           <input
             ref={searchInputRef}
             type="text"
-            placeholder="在文档中搜索…"
+            placeholder={t("task.searchPlaceholder")}
             value={docSearch}
             onChange={(e) => setDocSearch(e.target.value)}
             onKeyDown={(e) => {
@@ -815,7 +944,7 @@ export default function TaskDetail() {
             <span className="text-xs text-muted-foreground tabular-nums shrink-0">
               {searchMatchCount > 0
                 ? `${(searchMatchIndex % searchMatchCount) + 1} / ${searchMatchCount}`
-                : "无匹配"}
+                : t("task.noSearchMatches")}
             </span>
           )}
           <Button
@@ -823,7 +952,7 @@ export default function TaskDetail() {
             size="icon"
             className="h-6 w-6 shrink-0"
             disabled={searchMatchCount === 0}
-            aria-label="Previous search result"
+            aria-label={t("task.previousSearch")}
             onClick={() =>
               setSearchMatchIndex((i) =>
                 searchMatchCount > 0 ? (i - 1 + searchMatchCount) % searchMatchCount : 0,
@@ -837,7 +966,7 @@ export default function TaskDetail() {
             size="icon"
             className="h-6 w-6 shrink-0"
             disabled={searchMatchCount === 0}
-            aria-label="Next search result"
+            aria-label={t("task.nextSearch")}
             onClick={() =>
               setSearchMatchIndex((i) => (searchMatchCount > 0 ? (i + 1) % searchMatchCount : 0))
             }
@@ -852,7 +981,7 @@ export default function TaskDetail() {
               setDocSearchOpen(false);
               setDocSearch("");
             }}
-            aria-label="Close document search"
+            aria-label={t("task.closeSearch")}
           >
             <X className="h-3.5 w-3.5" />
           </Button>
@@ -864,7 +993,7 @@ export default function TaskDetail() {
         <div className="mx-4 mt-3 rounded-lg border border-warning/50 bg-warning/5 p-4">
           <div className="flex items-center gap-2 text-sm font-medium">
             <Loader2 className="h-4 w-4 animate-spin text-warning" />
-            Recognizing...
+            {t("task.recognizing")}
           </div>
         </div>
       )}
@@ -894,12 +1023,12 @@ export default function TaskDetail() {
                               className="h-7 w-7 text-muted-foreground"
                               onClick={handleRotateImage}
                               disabled={rotating}
-                              aria-label="Rotate image 90 degrees"
+                              aria-label={t("task.rotateImage")}
                             >
                               <RotateCw className="h-4 w-4" />
                             </Button>
                           </TooltipTrigger>
-                          <TooltipContent>Rotate 90° (preview)</TooltipContent>
+                          <TooltipContent>{t("task.rotatePreview")}</TooltipContent>
                         </Tooltip>
 
                         {imageRotation > 0 && (
@@ -919,7 +1048,7 @@ export default function TaskDetail() {
                               ) : (
                                 <CheckCircle className="h-3.5 w-3.5" />
                               )}
-                              Re-OCR
+                              {t("task.reOcr")}
                             </Button>
                           </>
                         )}
@@ -931,7 +1060,7 @@ export default function TaskDetail() {
                               href={fileDownloadUrl}
                               target="_blank"
                               rel="noreferrer"
-                              aria-label="Download source image"
+                              aria-label={t("task.downloadSourceImage")}
                               className={cn(
                                 buttonVariants({ variant: "ghost", size: "icon" }),
                                 "size-7 text-muted-foreground",
@@ -940,7 +1069,7 @@ export default function TaskDetail() {
                               <Download className="h-4 w-4" />
                             </a>
                           </TooltipTrigger>
-                          <TooltipContent>Download image</TooltipContent>
+                          <TooltipContent>{t("task.downloadImage")}</TooltipContent>
                         </Tooltip>
                       </div>
                     )}
@@ -982,7 +1111,7 @@ export default function TaskDetail() {
                             rel="noreferrer"
                             className="text-primary hover:underline"
                           >
-                            Download file
+                            {t("task.downloadFile")}
                           </a>
                         </div>
                       )}
@@ -1060,7 +1189,7 @@ export default function TaskDetail() {
               <div
                 className="grid shrink-0 grid-cols-2 gap-1 border-b bg-muted/30 p-1.5"
                 role="tablist"
-                aria-label="Task detail pane"
+                aria-label={t("task.detailPane")}
               >
                 <Button
                   variant={mobilePane === "source" ? "secondary" : "ghost"}
@@ -1070,7 +1199,7 @@ export default function TaskDetail() {
                   onClick={() => setMobilePane("source")}
                 >
                   <PanelLeft className="size-4" />
-                  Source
+                  {t("task.source")}
                 </Button>
                 <Button
                   variant={mobilePane === "result" ? "secondary" : "ghost"}
@@ -1080,7 +1209,7 @@ export default function TaskDetail() {
                   onClick={() => setMobilePane("result")}
                 >
                   <FileText className="size-4" />
-                  Result
+                  {t("task.result")}
                 </Button>
               </div>
               <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -1095,17 +1224,117 @@ export default function TaskDetail() {
       <Dialog open={reprocessDialogOpen} onOpenChange={setReprocessDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Re-run OCR</DialogTitle>
-            <DialogDescription>
-              This will re-process the entire document. The current recognized content will be
-              replaced with new results.
-            </DialogDescription>
+            <DialogTitle>{t("task.reRunTitle")}</DialogTitle>
+            <DialogDescription>{t("task.reRunDescription")}</DialogDescription>
           </DialogHeader>
+          <div className="grid gap-4 py-2">
+            {ocrCatalogError && (
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+                <p className="text-sm text-destructive">{ocrCatalogError}</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void loadOcrCatalog()}
+                >
+                  {t("common.retry")}
+                </Button>
+              </div>
+            )}
+            <FormField
+              label={t("upload.provider")}
+              htmlFor="reprocess-ocr-provider"
+              hint={t("task.currentResult", { label: recognitionLabel(task) })}
+            >
+              <Select
+                value={reprocessProvider}
+                onValueChange={(value) => value && changeReprocessProvider(value)}
+                disabled={!ocrCatalog}
+              >
+                <SelectTrigger id="reprocess-ocr-provider" className="w-full">
+                  <SelectValue
+                    placeholder={
+                      ocrCatalog ? t("upload.chooseProvider") : t("upload.loadingProviders")
+                    }
+                  >
+                    {reprocessProviderOption
+                      ? providerLabel(reprocessProviderOption, locale)
+                      : undefined}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {ocrCatalog?.providers.map((provider) => (
+                    <SelectItem key={provider.id} value={provider.id}>
+                      {providerLabel(provider, locale)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </FormField>
+            <FormField
+              label={t("upload.model")}
+              htmlFor="reprocess-ocr-model"
+              hint={
+                reprocessProviderOption?.allow_custom_model
+                  ? t("task.reprocessModelHint")
+                  : undefined
+              }
+              error={
+                reprocessProviderOption && !reprocessModel.trim()
+                  ? t("upload.modelRequired")
+                  : undefined
+              }
+            >
+              {reprocessProviderOption?.allow_custom_model ? (
+                <>
+                  <Input
+                    id="reprocess-ocr-model"
+                    list="reprocess-ocr-model-options"
+                    value={reprocessModel}
+                    onChange={(event) => setReprocessModel(event.target.value)}
+                    placeholder={t("upload.modelName")}
+                  />
+                  <datalist id="reprocess-ocr-model-options">
+                    {reprocessModels.map((model) => (
+                      <option key={model} value={model} />
+                    ))}
+                  </datalist>
+                </>
+              ) : (
+                <Select
+                  value={reprocessModel}
+                  onValueChange={(value) => value && setReprocessModel(value)}
+                  disabled={!reprocessProviderOption}
+                >
+                  <SelectTrigger id="reprocess-ocr-model" className="w-full">
+                    <SelectValue placeholder={t("upload.chooseModel")}>
+                      {reprocessModel
+                        ? modelLabel(reprocessProviderOption?.id || "", reprocessModel, locale)
+                        : undefined}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {reprocessModels.map((model) => (
+                      <SelectItem key={model} value={model}>
+                        {modelLabel(reprocessProviderOption?.id || "", model, locale)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+              <OcrSourceLinks providerId={reprocessProvider} model={reprocessModel.trim()} />
+            </FormField>
+          </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setReprocessDialogOpen(false)}>
-              Cancel
+              {t("common.cancel")}
             </Button>
-            <Button onClick={handleReprocess}>Confirm</Button>
+            <Button
+              onClick={handleReprocess}
+              disabled={!ocrCatalog || !reprocessProvider || !reprocessModel.trim()}
+            >
+              {t("task.confirm")}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

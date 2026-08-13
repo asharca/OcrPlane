@@ -16,6 +16,7 @@ import { type AdminOverview, getAdminOverview } from "@/api";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { LoadingSkeleton } from "@/components/ui/loading-skeleton";
+import { type MessageKey, useI18n } from "@/contexts/I18nContext";
 import { cn } from "@/lib/utils";
 
 function formatBytes(bytes: number): string {
@@ -31,13 +32,14 @@ function formatBytes(bytes: number): string {
 }
 
 const TASK_STATES = [
-  { key: "pending", label: "Pending", icon: Clock3, color: "bg-muted-foreground" },
-  { key: "processing", label: "Processing", icon: CircleDashed, color: "bg-warning" },
-  { key: "completed", label: "Completed", icon: CheckCircle2, color: "bg-success" },
-  { key: "failed", label: "Failed", icon: XCircle, color: "bg-destructive" },
+  { key: "pending", label: "common.pending", icon: Clock3, color: "bg-muted-foreground" },
+  { key: "processing", label: "common.processing", icon: CircleDashed, color: "bg-warning" },
+  { key: "completed", label: "common.completed", icon: CheckCircle2, color: "bg-success" },
+  { key: "failed", label: "common.failed", icon: XCircle, color: "bg-destructive" },
 ] as const;
 
 export function OverviewPanel() {
+  const { t } = useI18n();
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -48,11 +50,11 @@ export function OverviewPanel() {
     try {
       setOverview(await getAdminOverview());
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load system overview");
+      setError(err instanceof Error ? err.message : t("overview.loadFailed"));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void loadOverview();
@@ -60,7 +62,9 @@ export function OverviewPanel() {
 
   if (loading) return <LoadingSkeleton rows={5} />;
   if (error || !overview) {
-    return <ErrorState title="Overview unavailable" description={error} retry={loadOverview} />;
+    return (
+      <ErrorState title={t("overview.unavailable")} description={error} retry={loadOverview} />
+    );
   }
 
   const inFlight = overview.tasks.pending + overview.tasks.processing;
@@ -69,45 +73,57 @@ export function OverviewPanel() {
     <div className="space-y-8">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h2 className="font-medium">System totals</h2>
-          <p className="text-sm text-muted-foreground">Current service inventory</p>
+          <h2 className="font-medium">{t("overview.systemTotals")}</h2>
+          <p className="text-sm text-muted-foreground">{t("overview.inventory")}</p>
         </div>
         <Button variant="outline" size="sm" onClick={() => void loadOverview()}>
           <RefreshCw />
-          Refresh
+          {t("common.refresh")}
         </Button>
       </div>
 
       <section
-        aria-label="System totals"
+        aria-label={t("overview.systemTotals")}
         className="grid grid-cols-2 divide-x divide-y border-y sm:grid-cols-4 sm:divide-y-0"
       >
-        <Metric icon={Users} label="Users" value={overview.users.toLocaleString()} />
-        <Metric icon={KeyRound} label="Active keys" value={overview.active_keys.toLocaleString()} />
-        <Metric icon={History} label="Tasks" value={overview.tasks.total.toLocaleString()} />
-        <Metric icon={Database} label="Storage" value={formatBytes(overview.storage_bytes)} />
+        <Metric icon={Users} label={t("common.users")} value={overview.users.toLocaleString()} />
+        <Metric
+          icon={KeyRound}
+          label={t("overview.activeKeys")}
+          value={overview.active_keys.toLocaleString()}
+        />
+        <Metric
+          icon={History}
+          label={t("common.tasks")}
+          value={overview.tasks.total.toLocaleString()}
+        />
+        <Metric
+          icon={Database}
+          label={t("overview.storage")}
+          value={formatBytes(overview.storage_bytes)}
+        />
       </section>
 
       <section aria-labelledby="task-state-heading" className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h2 id="task-state-heading" className="font-medium">
-              Task state
+              {t("overview.taskState")}
             </h2>
             <p className="text-sm text-muted-foreground">
               {inFlight === 0
-                ? "No work currently queued"
-                : `${inFlight} task${inFlight === 1 ? "" : "s"} in flight`}
+                ? t("overview.noQueued")
+                : t("overview.inFlight", { count: inFlight })}
             </p>
           </div>
           <div className="flex gap-2">
             <Link to="/upload" className={cn(buttonVariants({ variant: "outline" }), "h-9")}>
               <Upload />
-              Upload
+              {t("nav.upload")}
             </Link>
             <Link to="/history" className={cn(buttonVariants({ variant: "default" }), "h-9")}>
               <History />
-              Open tasks
+              {t("overview.openTasks")}
             </Link>
           </div>
         </div>
@@ -116,7 +132,7 @@ export function OverviewPanel() {
           <div
             className="flex h-2 bg-muted"
             role="img"
-            aria-label={`${overview.tasks.completed} completed, ${overview.tasks.failed} failed, ${overview.tasks.processing} processing, ${overview.tasks.pending} pending`}
+            aria-label={t("overview.stateSummary", overview.tasks)}
           >
             {TASK_STATES.map(({ key, color }) => {
               const value = overview.tasks[key];
@@ -141,7 +157,7 @@ export function OverviewPanel() {
                   <Icon className="size-4" />
                 </span>
                 <div>
-                  <p className="text-xs text-muted-foreground">{label}</p>
+                  <p className="text-xs text-muted-foreground">{t(label as MessageKey)}</p>
                   <p className="text-lg font-semibold tabular-nums">
                     {overview.tasks[key].toLocaleString()}
                   </p>

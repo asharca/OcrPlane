@@ -5,6 +5,7 @@ import { parseOptionsFromSettings } from "./routes/helpers.ts";
 import { getSystemSettings, SystemSettingsSchema } from "./settings.ts";
 
 interface AdminSettings {
+  ocr_provider: "mineru" | "unlimited-ocr-vllm";
   backend: string;
   lang: string;
   parse_method: string;
@@ -13,6 +14,8 @@ interface AdminSettings {
   image_analysis: boolean;
   server_url: string | null;
   mineru_url: string;
+  unlimited_ocr_url: string;
+  unlimited_ocr_model: string;
   max_upload_mb: number;
   max_keys_per_user: number;
   registration_enabled: boolean;
@@ -71,6 +74,7 @@ describe("Global admin settings", () => {
 
   function settings(overrides: Partial<AdminSettings> = {}): AdminSettings {
     return {
+      ocr_provider: "mineru",
       backend: "hybrid-auto-engine",
       lang: "en",
       parse_method: "ocr",
@@ -79,6 +83,8 @@ describe("Global admin settings", () => {
       image_analysis: true,
       server_url: null,
       mineru_url: "http://127.0.0.1:1",
+      unlimited_ocr_url: "http://127.0.0.1:8000/v1",
+      unlimited_ocr_model: "baidu/Unlimited-OCR",
       max_upload_mb: 100,
       max_keys_per_user: 5,
       registration_enabled: true,
@@ -494,5 +500,146 @@ describe("Global admin settings", () => {
 
     const resetResponse = await putSettings(settings());
     expect(resetResponse.status).toBe(200);
+  });
+
+  it("lets a request select configured Unlimited-OCR and a compatible custom model", async () => {
+    let receivedPayload: Record<string, unknown> | undefined;
+    const vllmServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const url = new URL(request.url);
+        if (url.pathname === "/v1/models") {
+          return Response.json({ data: [{ id: "baidu/Unlimited-OCR" }] });
+        }
+        if (url.pathname !== "/v1/chat/completions") {
+          return new Response("Not found", { status: 404 });
+        }
+        receivedPayload = (await request.json()) as Record<string, unknown>;
+        return Response.json({
+          choices: [
+            {
+              message: {
+                content: "<|ref|>title<|/ref|><|det|>[[10,20,900,100]]<|/det|># Local Unlimited",
+              },
+            },
+          ],
+        });
+      },
+    });
+    servers.push(vllmServer);
+
+    const configured = settings({
+      ocr_provider: "mineru",
+      unlimited_ocr_url: `http://127.0.0.1:${vllmServer.port}/v1`,
+      unlimited_ocr_model: "baidu/Unlimited-OCR",
+    });
+    expect((await putSettings(configured)).status).toBe(200);
+
+    const healthResponse = await app.request("/api/admin/settings/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...cookieHeader(admin.cookie) },
+      body: JSON.stringify({ ocr_provider: "unlimited-ocr-vllm" }),
+    });
+    expect(healthResponse.status).toBe(200);
+    expect(await healthResponse.json()).toMatchObject({
+      ok: true,
+      status: 200,
+    });
+
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const form = new FormData();
+    form.append("file", new File([png], `unlimited-${suiteId}.png`, { type: "image/png" }));
+    form.append("ocr_provider", "unlimited-ocr-vllm");
+    form.append("ocr_model", "compatible/Unlimited-OCR-custom");
+    const uploadResponse = await app.request("/upload", {
+      method: "POST",
+      headers: cookieHeader(user.cookie),
+      body: form,
+    });
+    expect(uploadResponse.status).toBe(200);
+    const { id } = (await uploadResponse.json()) as { id: string };
+
+    const deadline = Date.now() + 5_000;
+    let task:
+      | {
+          status: string;
+          ocr_provider: string;
+          ocr_model: string | null;
+          result_md: string | null;
+          content_list: Array<{ bbox: number[] }> | null;
+        }
+      | undefined;
+    while (Date.now() < deadline) {
+      const response = await app.request(`/tasks/${id}`, { headers: cookieHeader(user.cookie) });
+      expect(response.status).toBe(200);
+      task = (await response.json()) as typeof task;
+      if (task?.status === "completed" || task?.status === "failed") break;
+      await Bun.sleep(25);
+    }
+
+    expect(task).toMatchObject({
+      status: "completed",
+      ocr_provider: "unlimited-ocr-vllm",
+      ocr_model: "compatible/Unlimited-OCR-custom",
+      result_md: "# Local Unlimited",
+    });
+    expect(task?.content_list?.[0]?.bbox).toEqual([10, 20, 900, 100]);
+    expect(receivedPayload).toMatchObject({
+      model: "compatible/Unlimited-OCR-custom",
+      temperature: 0,
+      skip_special_tokens: false,
+      vllm_xargs: { ngram_size: 35, window_size: 128 },
+    });
+
+    const asyncForm = new FormData();
+    asyncForm.append(
+      "file",
+      new File([png], `unlimited-api-${suiteId}.png`, { type: "image/png" }),
+    );
+    asyncForm.append("ocr_provider", "unlimited-ocr-vllm");
+    asyncForm.append("ocr_model", "compatible/Unlimited-OCR-api");
+    const asyncResponse = await app.request("/api/parse", {
+      method: "POST",
+      headers: cookieHeader(user.cookie),
+      body: asyncForm,
+    });
+    expect(asyncResponse.status).toBe(200);
+    const asyncTaskResponse = await app.request(
+      `/tasks/${((await asyncResponse.json()) as { id: string }).id}`,
+      { headers: cookieHeader(user.cookie) },
+    );
+    expect(await asyncTaskResponse.json()).toMatchObject({
+      ocr_provider: "unlimited-ocr-vllm",
+      ocr_model: "compatible/Unlimited-OCR-api",
+    });
+
+    const syncForm = new FormData();
+    syncForm.append(
+      "file",
+      new File([png], `unlimited-sync-${suiteId}.png`, { type: "image/png" }),
+    );
+    syncForm.append("ocr_provider", "unlimited-ocr-vllm");
+    syncForm.append("ocr_model", "compatible/Unlimited-OCR-sync");
+    const syncResponse = await app.request("/api/parse/sync", {
+      method: "POST",
+      headers: cookieHeader(user.cookie),
+      body: syncForm,
+    });
+    expect(syncResponse.status).toBe(200);
+    const syncResult = (await syncResponse.json()) as { id: string; markdown: string };
+    expect(syncResult.markdown).toBe("# Local Unlimited");
+    const syncTaskResponse = await app.request(`/tasks/${syncResult.id}`, {
+      headers: cookieHeader(user.cookie),
+    });
+    expect(await syncTaskResponse.json()).toMatchObject({
+      ocr_provider: "unlimited-ocr-vllm",
+      ocr_model: "compatible/Unlimited-OCR-sync",
+    });
+
+    expect((await putSettings(settings())).status).toBe(200);
   });
 });

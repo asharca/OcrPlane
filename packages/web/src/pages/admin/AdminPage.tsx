@@ -1,6 +1,7 @@
 import { Activity, KeyRound, Settings2, Users } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useI18n } from "@/contexts/I18nContext";
 import { AdminKeysPanel } from "./AdminKeysPanel";
 import { OverviewPanel } from "./OverviewPanel";
 import { SettingsPanel } from "./SettingsPanel";
@@ -14,6 +15,7 @@ function isAdminTab(value: string | null): value is AdminTab {
 }
 
 export default function AdminPage() {
+  const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get("tab");
   const activeTab: AdminTab = isAdminTab(requestedTab) ? requestedTab : "overview";
@@ -29,8 +31,10 @@ export default function AdminPage() {
   return (
     <div className="mx-auto w-full max-w-7xl space-y-6">
       <header className="border-b pb-5">
-        <p className="mb-1 text-xs font-semibold uppercase text-muted-foreground">Control plane</p>
-        <h1 className="text-2xl font-semibold">Operations</h1>
+        <p className="mb-1 text-xs font-semibold uppercase text-muted-foreground">
+          {t("admin.controlPlane")}
+        </p>
+        <h1 className="text-2xl font-semibold">{t("admin.operations")}</h1>
       </header>
 
       <Tabs value={activeTab} onValueChange={changeTab}>
@@ -38,21 +42,25 @@ export default function AdminPage() {
           <TabsList variant="line" className="h-10 min-w-max gap-4 sm:gap-5">
             <TabsTrigger value="overview" className="h-9 px-0">
               <Activity />
-              Overview
+              {t("admin.overview")}
             </TabsTrigger>
             <TabsTrigger value="users" className="h-9 px-0">
               <Users />
-              Users
+              {t("common.users")}
             </TabsTrigger>
-            <TabsTrigger value="keys" className="h-9 px-0" aria-label="API keys">
+            <TabsTrigger value="keys" className="h-9 px-0" aria-label={t("nav.apiKeys")}>
               <KeyRound />
-              <span className="sm:hidden">Keys</span>
-              <span className="hidden sm:inline">API keys</span>
+              <span className="sm:hidden">{t("common.keys")}</span>
+              <span className="hidden sm:inline">{t("nav.apiKeys")}</span>
             </TabsTrigger>
-            <TabsTrigger value="settings" className="h-9 px-0" aria-label="System configuration">
+            <TabsTrigger
+              value="settings"
+              className="h-9 px-0"
+              aria-label={t("admin.systemConfiguration")}
+            >
               <Settings2 />
-              <span className="sm:hidden">Config</span>
-              <span className="hidden sm:inline">Configuration</span>
+              <span className="sm:hidden">{t("admin.configShort")}</span>
+              <span className="hidden sm:inline">{t("admin.configuration")}</span>
             </TabsTrigger>
           </TabsList>
         </div>
