@@ -64,6 +64,7 @@ if (import.meta.main) {
 
   Bun.serve({
     port: PORT,
+    maxRequestBodySize: 1024 * 1024 * 1024,
     fetch: app.fetch,
   });
 }
